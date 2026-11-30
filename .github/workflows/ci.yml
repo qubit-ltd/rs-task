@@ -92,7 +92,10 @@ jobs:
         shell: bash
         working-directory: rust-common/rs-task
         run: |
-          ./update-infra.sh
+          bootstrap_runner=$(mktemp ./.rs-infra-bootstrap-runner.XXXXXX)
+          trap 'rm -f "$bootstrap_runner"' EXIT
+          cp .infra/bootstrap.sh "$bootstrap_runner"
+          RS_INFRA_PROJECT_ROOT="$PWD" bash "$bootstrap_runner" .infra/bin/bootstrap-update.sh
           ./update-infra.sh --check
       - name: Test SQLite store and ownership on Windows
         shell: bash
