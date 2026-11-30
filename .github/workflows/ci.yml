@@ -105,8 +105,19 @@ jobs:
           --platform windows --suite windows-sqlite --require windows
       - name: Preserve platform reports
         if: always()
+        shell: pwsh
+        run: |
+          $source = Join-Path $env:LOCALAPPDATA 'rs-infra/platform/reports'
+          $destination = Join-Path $env:RUNNER_TEMP 'windows-sqlite-platform-reports'
+          if (Test-Path $source) {
+            Copy-Item -Path $source -Destination $destination -Recurse -Force
+          } else {
+            Write-Host "No platform report directory found at $source"
+          }
+      - name: Upload platform reports
+        if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: windows-sqlite-platform-reports
-          path: ${{ env.LOCALAPPDATA }}/rs-infra/platform/reports/
+          path: ${{ runner.temp }}/windows-sqlite-platform-reports/
           if-no-files-found: warn
