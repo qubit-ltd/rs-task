@@ -27,17 +27,17 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: qubit-ltd/rs-metadata
-          ref: c65ad96c2d5ad2753e5d35b3f339ea669ee16526
+          ref: 2772b9c354dc942fd90a666cdba8be4d761819b8
           path: rust-common/rs-metadata
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: qubit-ltd/rs-value
-          ref: f464dbd42988fb36bf9bb090a11085f3ea5f5af4
+          ref: fe2caa41df056e25606c69ca9139a67e840c7081
           path: rust-common/rs-value
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: qubit-ltd/rs-datatype
-          ref: d536eca31db43939bde8ce0ec3503fcb5daa237f
+          ref: fe4c5d61f49876c8b42e1201f9742add82987ec6
           path: rust-common/rs-datatype
       - name: Prepare local path dependencies
         working-directory: rust-common/rs-task
@@ -69,17 +69,17 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: qubit-ltd/rs-metadata
-          ref: c65ad96c2d5ad2753e5d35b3f339ea669ee16526
+          ref: 2772b9c354dc942fd90a666cdba8be4d761819b8
           path: rust-common/rs-metadata
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: qubit-ltd/rs-value
-          ref: f464dbd42988fb36bf9bb090a11085f3ea5f5af4
+          ref: fe2caa41df056e25606c69ca9139a67e840c7081
           path: rust-common/rs-value
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: qubit-ltd/rs-datatype
-          ref: d536eca31db43939bde8ce0ec3503fcb5daa237f
+          ref: fe4c5d61f49876c8b42e1201f9742add82987ec6
           path: rust-common/rs-datatype
       - name: Prepare local path dependencies
         shell: bash
