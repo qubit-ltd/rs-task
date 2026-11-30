@@ -27,12 +27,12 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: qubit-ltd/rs-metadata
-          ref: c55cefba0ce7f34f03c5854778d50a0a94d39155
+          ref: 6c13973a93a4f1c053fc22dcae4d067c0c214c53
           path: rust-common/rs-metadata
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: qubit-ltd/rs-value
-          ref: d594b41926777497bb194e1f19c2fe546648c01e
+          ref: b5e99d4f9e523ce299fabd28bca1a3fef9d074d9
           path: rust-common/rs-value
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
@@ -69,12 +69,12 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: qubit-ltd/rs-metadata
-          ref: c55cefba0ce7f34f03c5854778d50a0a94d39155
+          ref: 6c13973a93a4f1c053fc22dcae4d067c0c214c53
           path: rust-common/rs-metadata
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: qubit-ltd/rs-value
-          ref: d594b41926777497bb194e1f19c2fe546648c01e
+          ref: b5e99d4f9e523ce299fabd28bca1a3fef9d074d9
           path: rust-common/rs-value
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
