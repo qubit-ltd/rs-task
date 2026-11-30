@@ -887,6 +887,13 @@ mod tests {
         );
         assert_eq!(recovered.metrics[0].id, "items");
         assert_eq!(recovered.metrics[0].completed, 0);
+        drop(progress);
+        drop(gate);
+        assert_eq!(
+            Arc::strong_count(&store),
+            1,
+            "all reporter handles are released before SQLite cleanup"
+        );
         drop(store);
         cleanup_sqlite(&path);
     }
