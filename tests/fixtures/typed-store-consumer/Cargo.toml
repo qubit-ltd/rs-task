@@ -12,6 +12,6 @@ typed-contract = []
 [dependencies]
 qubit-task = { path = "../../../", default-features = false , version = "^0.12" }
 qubit-id = { version = "^0.7" }
-qubit-metadata = { version = "^0.7", features = ["json"] }
+qubit-metadata = { version = "^0.8", path = "../../../../rs-metadata", features = ["json"] }
 qubit-model-id = { version = "^0.2" }
 tokio = { version = "1.53", features = ["macros", "rt-multi-thread"] }
