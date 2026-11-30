@@ -96,7 +96,6 @@ def check_consumer(readme: Path, install_heading: str, quick_heading: str, mode:
     (consumer / "src" / "main.rs").write_text(source, encoding="utf-8")
     command = ["cargo", "check", "--manifest-path", str(consumer / "Cargo.toml")]
     environment = os.environ.copy()
-    environment["CARGO_TARGET_DIR"] = str(root / "target")
     result = subprocess.run(command, cwd=PROJECT_ROOT, env=environment, text=True, capture_output=True, check=False)
     if result.returncode:
         raise RuntimeError(
