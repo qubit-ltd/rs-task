@@ -27,7 +27,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: qubit-ltd/rs-metadata
-          ref: 230c6da6b15441c41cabb7af771698d9d650d822
+          ref: 6c13973a93a4f1c053fc22dcae4d067c0c214c53
           path: rust-common/rs-metadata
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
@@ -69,7 +69,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: qubit-ltd/rs-metadata
-          ref: 230c6da6b15441c41cabb7af771698d9d650d822
+          ref: 6c13973a93a4f1c053fc22dcae4d067c0c214c53
           path: rust-common/rs-metadata
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
