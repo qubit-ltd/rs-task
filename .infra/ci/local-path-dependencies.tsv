@@ -1,4 +1,4 @@
 # relative git root<TAB>repository URL<TAB>revision
 ../rs-metadata	https://github.com/qubit-ltd/rs-metadata.git	c65ad96c2d5ad2753e5d35b3f339ea669ee16526
-../rs-value	https://github.com/qubit-ltd/rs-value.git	f464dbd42988fb36bf9bb090a11085f3ea5f5af4
-../rs-datatype	https://github.com/qubit-ltd/rs-datatype.git	d536eca31db43939bde8ce0ec3503fcb5daa237f
+../rs-value	https://github.com/qubit-ltd/rs-value.git	928f444c3678cd2e656b546ffd532459a275892b
+../rs-datatype	https://github.com/qubit-ltd/rs-datatype.git	fe4c5d61f49876c8b42e1201f9742add82987ec6
