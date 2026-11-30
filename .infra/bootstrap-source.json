@@ -117,6 +117,10 @@
     "update-infra.sh": {
       "executable": true,
       "sha256": "e32ec3e600a5095ed7a95e5f6d0c30abf1d9f5b0647952fe43d2c60c1c92ad4a"
+    },
+    ".infra/ci/local-path-dependencies.tsv": {
+      "executable": false,
+      "sha256": "fff4893d2d74f0b96a7327c7baf5651b0cef5e16f26c21526d82ced6c89a871e"
     }
   },
   "package_sha256": "e053c57885bfe51630328a7b94cad190a5c9c7b38942a9ad7739096a0fc18729",

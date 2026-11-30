@@ -1,1 +1,4 @@
-# Registry dependencies are resolved by Cargo.lock.
+# relative git root<TAB>repository URL<TAB>revision
+../rs-metadata	https://github.com/qubit-ltd/rs-metadata.git	c55cefba0ce7f34f03c5854778d50a0a94d39155
+../rs-value	https://github.com/qubit-ltd/rs-value.git	d594b41926777497bb194e1f19c2fe546648c01e
+../rs-datatype	https://github.com/qubit-ltd/rs-datatype.git	d536eca31db43939bde8ce0ec3503fcb5daa237f
