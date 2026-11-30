@@ -24,7 +24,6 @@ use std::io::BufRead;
 use std::io::BufReader;
 use std::io::ErrorKind;
 use std::io::Write;
-use std::path::Path;
 use std::path::PathBuf;
 use std::process::Child;
 use std::process::Command;
@@ -145,10 +144,11 @@ struct WorkerInstance {
     _workspace: Database,
 }
 
-/// Selects output inside the owned temporary workspace, ignoring Cargo target
-/// paths.
-fn fixture_target_path(workspace: &Path) -> PathBuf {
-    workspace.join("fixture-target")
+/// Reuses the caller's Cargo target directory for the standalone worker.
+fn fixture_target_dir() -> PathBuf {
+    std::env::var_os("CARGO_TARGET_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target"))
 }
 
 /// Builds the standalone typed worker once and keeps a private executable per
@@ -156,14 +156,12 @@ fn fixture_target_path(workspace: &Path) -> PathBuf {
 fn build_worker() -> WorkerInstance {
     let fixture = WORKER.get_or_init(|| {
         let repository = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-        let workspace = Database::new();
-        let target = fixture_target_path(&workspace.0);
+        let target = fixture_target_dir();
         let output = Command::new(env!("CARGO"))
             .current_dir(&repository)
             .args(["build", "--locked", "--manifest-path"])
             .arg(repository.join("tests/fixtures/crash-worker/Cargo.toml"))
-            .arg("--target-dir")
-            .arg(&target)
+            .env("CARGO_TARGET_DIR", &target)
             .output()
             .expect("fixture compiler starts");
         assert!(
@@ -174,16 +172,10 @@ fn build_worker() -> WorkerInstance {
         let executable = target
             .join("debug")
             .join(format!("rs-task-crash-worker-fixture{EXE_SUFFIX}"));
-        let fixture = WorkerFixture {
+        WorkerFixture {
             bytes: read(&executable).expect("compiled worker bytes are retained"),
             permissions: metadata(&executable).expect("worker permissions read").permissions(),
-        };
-        drop(workspace);
-        assert!(
-            !target.exists(),
-            "temporary compiler output is removed after retaining the executable"
-        );
-        fixture
+        }
     });
 
     let workspace = Database::new();

@@ -72,12 +72,12 @@ else
     }
     if [[ ! -x "$manager_bin" ]]; then
         mkdir -p "$(dirname "$manager_bin")"
-        export CARGO_TARGET_DIR="$cache_root/build/manager/$manager_revision/$(rustc -vV | awk '/^host:/ { print $2 }')/$(rustc --version | tr ' /' '__')"
+        manager_target_dir="${CARGO_TARGET_DIR:-$shared_root/target}"
         infra_retry "fetch rs-infra-tools dependencies" cargo fetch --locked --manifest-path "$shared_root/Cargo.toml"
         cargo build --release --locked --offline --manifest-path "$shared_root/Cargo.toml" \
             --package qubit-infra-tools --bin rs-infra-tools
         mkdir -p "$(dirname "$manager_bin")"
-        cp "$CARGO_TARGET_DIR/release/rs-infra-tools" "$manager_bin.tmp"
+        cp "$manager_target_dir/release/rs-infra-tools" "$manager_bin.tmp"
         mv "$manager_bin.tmp" "$manager_bin"
     fi
     cleanup_lock
