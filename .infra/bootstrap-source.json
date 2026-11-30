@@ -62,6 +62,10 @@
       "executable": true,
       "sha256": "efb236dddf9f03c929071b1b86afffe827542d9cc7b44dc31f2de927c9265f39"
     },
+    ".infra/ci/local-path-dependencies.tsv": {
+      "executable": false,
+      "sha256": "ddba71bb27a15ef5619bba742760c772019e5dad9c5a5ca127ccd907775b3635"
+    },
     ".infra/dependency/policy.toml": {
       "executable": false,
       "sha256": "3424c292680fea6eba3f743943ba7280e9f3d2372fec3fe082fb6c931d20fabb"
@@ -117,10 +121,6 @@
     "update-infra.sh": {
       "executable": true,
       "sha256": "e32ec3e600a5095ed7a95e5f6d0c30abf1d9f5b0647952fe43d2c60c1c92ad4a"
-    },
-    ".infra/ci/local-path-dependencies.tsv": {
-      "executable": false,
-      "sha256": "fff4893d2d74f0b96a7327c7baf5651b0cef5e16f26c21526d82ced6c89a871e"
     }
   },
   "package_sha256": "e053c57885bfe51630328a7b94cad190a5c9c7b38942a9ad7739096a0fc18729",
