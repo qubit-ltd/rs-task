@@ -60,7 +60,7 @@
     },
     ".infra/bootstrap.sh": {
       "executable": true,
-      "sha256": "efb236dddf9f03c929071b1b86afffe827542d9cc7b44dc31f2de927c9265f39"
+      "sha256": "0b741372b43799c87651c82f11f0bb7da62e0d8c372a8ca260741ab0c09badb6"
     },
     ".infra/ci/local-path-dependencies.tsv": {
       "executable": false,
