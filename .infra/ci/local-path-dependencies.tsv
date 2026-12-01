@@ -1,7 +1,7 @@
 # relative git root<TAB>repository URL<TAB>revision
-../rs-metadata	https://github.com/qubit-ltd/rs-metadata.git	7d383c3844d3b5d8397dd98cd1013764e23bdc0e
-../rs-value	https://github.com/qubit-ltd/rs-value.git	6435e881e7ecafd171984dc3bde60c1fd886e42a
-../rs-datatype	https://github.com/qubit-ltd/rs-datatype.git	49c8f25b30dab089e015a4738d15e72fb8041425
+../rs-metadata	https://github.com/qubit-ltd/rs-metadata.git	4552cf2b44c1050c4400ee1cc36ea15c4e5ea46c
+../rs-value	https://github.com/qubit-ltd/rs-value.git	e66b518f3db5747deefd06533f1b09a34fcf3838
+../rs-datatype	https://github.com/qubit-ltd/rs-datatype.git	0e228f905b0c8b52321558ab86f6c0facb05dd8c
 ../../rust-infra/rs-infra-tools	https://github.com/qubit-ltd/rs-infra-tools.git	62a62cf631bd7941813971ed317d4409517e3183
 ../../rust-infra/rs-infra-ci	https://github.com/qubit-ltd/rs-infra-ci.git	6dec89c93a33ea99a568bee94b1a74e3f50fc81f
 ../../rust-infra/rs-infra-coverage	https://github.com/qubit-ltd/rs-infra-coverage.git	7fdefd35c7b44cb8dfc05ce60bd3951e9a02e1ab
