@@ -64,7 +64,7 @@
     },
     ".infra/ci/local-path-dependencies.tsv": {
       "executable": false,
-      "sha256": "c37762a8d07729b30e5a9aa6cfcc5f82fddb05f58f6ed409798b50e1ed9f4849"
+      "sha256": "49bd75ffb22243cd2bebd445fa20d3f688377fee006bde6a9f333481aab242ea"
     },
     ".infra/dependency/policy.toml": {
       "executable": false,

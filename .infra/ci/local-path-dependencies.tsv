@@ -3,7 +3,7 @@
 ../rs-value	https://github.com/qubit-ltd/rs-value.git	fe2caa41df056e25606c69ca9139a67e840c7081
 ../rs-datatype	https://github.com/qubit-ltd/rs-datatype.git	9a0d94864df474576c248f6f58ee4d5104e9b458
 ../../rust-infra/rs-infra-tools	https://github.com/qubit-ltd/rs-infra-tools.git	62a62cf631bd7941813971ed317d4409517e3183
-../../rust-infra/rs-infra-ci	https://github.com/qubit-ltd/rs-infra-ci.git	11e858e81e603214ff0483734a5d2fa36b98d0c8
+../../rust-infra/rs-infra-ci	https://github.com/qubit-ltd/rs-infra-ci.git	6dec89c93a33ea99a568bee94b1a74e3f50fc81f
 ../../rust-infra/rs-infra-coverage	https://github.com/qubit-ltd/rs-infra-coverage.git	7fdefd35c7b44cb8dfc05ce60bd3951e9a02e1ab
 ../../rust-infra/rs-infra-dependency	https://github.com/qubit-ltd/rs-infra-dependency.git	935de10db7d4471379a19cf14b436e8ca00062bd
 ../../rust-infra/rs-infra-pages	https://github.com/qubit-ltd/rs-infra-pages.git	ef3ea249cec2f189f0b1119fd0ef1c1ff63bebe4
