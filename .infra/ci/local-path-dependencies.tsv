@@ -1,6 +1,6 @@
 # relative git root<TAB>repository URL<TAB>revision
 ../rs-metadata	https://github.com/qubit-ltd/rs-metadata.git	f8d29a90bc908cc4e9694c1aaa60f2d0b78dbc87
-../rs-value	https://github.com/qubit-ltd/rs-value.git	fe2caa41df056e25606c69ca9139a67e840c7081
+../rs-value	https://github.com/qubit-ltd/rs-value.git	3ccb262477eb8c0dc9f5377efc72aa30390ea7e4
 ../rs-datatype	https://github.com/qubit-ltd/rs-datatype.git	9a0d94864df474576c248f6f58ee4d5104e9b458
 ../../rust-infra/rs-infra-tools	https://github.com/qubit-ltd/rs-infra-tools.git	62a62cf631bd7941813971ed317d4409517e3183
 ../../rust-infra/rs-infra-ci	https://github.com/qubit-ltd/rs-infra-ci.git	6dec89c93a33ea99a568bee94b1a74e3f50fc81f
