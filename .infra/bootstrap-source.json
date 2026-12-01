@@ -1,7 +1,7 @@
 {
   "config_sources": {
     "rs-infra-ci": "sha256:2cc68b5ab050769382d7e9af468cb60b2261fb8e387d0ced9974c8d068964271",
-    "rs-infra-dependency": "sha256:fac0cef3bfd3e6184dcc7284d6097bc0a8acdbe0269576b5b1a38eb58f61fd87",
+    "rs-infra-dependency": "sha256:70818857d58f897a94a7c14047e865d163f984a39cf34bd40002e6c6be64cc7f",
     "rs-infra-style": "sha256:f5ebba934dfcd04bb4b7a3847f27b8a73dcab28afbfe7cb2a9c2e884ebc4564c",
     "rs-infra-tools": "sha256:b52fdcc1a8382533f3f5f56d0f458fca1e30baa853f6acb394d913ec32972166"
   },
@@ -64,7 +64,7 @@
     },
     ".infra/ci/local-path-dependencies.tsv": {
       "executable": false,
-      "sha256": "e597364df953b5f9407e386f35b72ef968b29939484e9b4c9fe7714bd65e0b5d"
+      "sha256": "6e555d59cdf6f4e629306e5746365f5ae9c7f38b2fa0e99fe8f93f0fe3b7ef51"
     },
     ".infra/dependency/policy.toml": {
       "executable": false,
@@ -96,7 +96,7 @@
     },
     ".infra/dependency/policy/current.toml": {
       "executable": false,
-      "sha256": "10534ca10b6fe80ddf04366a2442de9aa0464a7c8843d4159a0960c1a925a5e6"
+      "sha256": "4483ad1b4a6c8df10c72cfff433fdc286f3819d27e6bc8bda84e3d5f4218ba99"
     },
     ".infra/lib/style_analyze.py": {
       "executable": true,
@@ -121,6 +121,18 @@
     "update-infra.sh": {
       "executable": true,
       "sha256": "e32ec3e600a5095ed7a95e5f6d0c30abf1d9f5b0647952fe43d2c60c1c92ad4a"
+    },
+    ".infra/dependency/policy/baselines/v2026.11.17.txt": {
+      "executable": false,
+      "sha256": "bae513fbf1530a89ce42facb3362a2a9aa300c378b4a5bab5f5866d4f2461ac6"
+    },
+    ".infra/dependency/policy/baselines/v2026.11.29.txt": {
+      "executable": false,
+      "sha256": "4c469e5f4086ff4c27c845cae9316b214a7f4de0fd29bd5154b6c3d7126cf138"
+    },
+    ".infra/dependency/policy/baselines/v2026.11.30.txt": {
+      "executable": false,
+      "sha256": "1137c12cd60495c1cc43adf17ec4488bbef8cf68d96b512ccb6f59d58f83f96a"
     }
   },
   "package_sha256": "e053c57885bfe51630328a7b94cad190a5c9c7b38942a9ad7739096a0fc18729",
