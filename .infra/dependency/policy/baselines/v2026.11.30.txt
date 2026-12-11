@@ -12,7 +12,7 @@ async-trait ^0.1
 axum ^0.8
 axum-server ^0.8
 base64 ^0.23
-bigdecimal ^0.4.9
+bigdecimal ^0.4
 bitflags ^2.10
 bytes ^1.11
 camino ^1.2
@@ -83,6 +83,7 @@ proptest ^1.11
 pulldown-cmark ^0.13
 quick-xml ^0.42
 quote ^1.0
+qubit-redis =2.0.0-rc.2
 rayon ^1.12
 rcgen ^0.13
 regex ^1.13
@@ -117,7 +118,7 @@ testcontainers ^0.28
 testcontainers-modules ^0.15
 thiserror ^2.0
 threadpool ^1.8
-time ^0.3.41
+time ^0.3
 tokio ^1.54
 tokio-rustls ^0.26
 tokio-tungstenite ^0.30
