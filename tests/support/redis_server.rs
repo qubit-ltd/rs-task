@@ -120,7 +120,8 @@ impl RedisServer {
                     && let Ok(mut connection) = client.get_connection()
                 {
                     // Redis handles SHUTDOWN gracefully, flushing the AOF
-                    // before exit. The response may be lost as the socket closes.
+                    // before exit. The response may be lost as the socket
+                    // closes.
                     let _ = redis::cmd("SHUTDOWN").query::<()>(&mut connection);
                 }
                 for _ in 0..100 {

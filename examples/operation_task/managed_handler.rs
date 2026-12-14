@@ -137,8 +137,9 @@ impl TaskHandler<ManagedPayload> for ManagedHandler {
                     };
                     *job_slot.lock().expect("child identity poisoned") = Some(child.id());
                     let child_result = child.wait_outcome().await;
-                    // Transfer the consumed receiver to a non-stopping observer:
-                    // dropping an active outcome handle would request stop.
+                    // Transfer the consumed receiver to a non-stopping
+                    // observer: dropping an active outcome handle would request
+                    // stop.
                     let _observer = child.into_observer();
                     resources.end();
                     match child_result {
@@ -207,8 +208,8 @@ impl TaskHandler<ManagedPayload> for ManagedHandler {
                     root_operation_id,
                     settlement.status,
                 );
-                // Keep `root` in this future, retaining the result owner and the
-                // attempt while uncertain external ownership is unresolved.
+                // Keep `root` in this future, retaining the result owner and
+                // the attempt while uncertain external ownership is unresolved.
                 loop {
                     std::future::pending::<()>().await;
                     let _still_owned = root.snapshot();

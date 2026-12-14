@@ -901,7 +901,8 @@ mod tests {
         let store: Arc<dyn TaskStore> = Arc::new(crate::store::SqliteTaskStore::open(&path).expect("SQLite opens"));
         let id = task_id(unix_time_ms());
         let (base, _) = running_task().await;
-        // Reuse the valid running record setup, then use the same task ID in SQLite.
+        // Reuse the valid running record setup, then use the same task ID in
+        // SQLite.
         let source = base.get_encoded_task(task_id(410)).await.unwrap().unwrap();
         let accepted = store.accept_encoded(id, source.request).await.unwrap();
         let started = store

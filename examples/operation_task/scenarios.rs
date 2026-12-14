@@ -169,8 +169,8 @@ async fn test_cancel_holds_resources_until_cleanup() {
 
             let probe = service.submit(probe_request()).await.expect("submit resource probe");
             // The managed attempt has reached its parent outcome but still owns
-            // the task CPU reservation. Observe the probe remain queued while the
-            // attempt's settlement gates are deliberately closed.
+            // the task CPU reservation. Observe the probe remain queued while
+            // the attempt's settlement gates are deliberately closed.
             let probe_now = service.get_summary(probe.summary.id).await.unwrap().unwrap();
             assert_eq!(probe_now.state, TaskState::Queued);
             assert_eq!(

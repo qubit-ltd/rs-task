@@ -576,8 +576,8 @@ fn legacy_history_measurement(
 }
 
 fn production_plan(connection: &Connection, query: TaskQuery) -> Result<Vec<String>, Box<dyn std::error::Error>> {
-    // The plan is read through the public store query in production; this EXPLAIN
-    // uses its stable SQL shape for reproducible plan reporting.
+    // The plan is read through the public store query in production; this
+    // EXPLAIN uses its stable SQL shape for reproducible plan reporting.
     let (where_sql, values): (&str, Vec<Value>) = if let Some(key) = query.correlation_key() {
         (
             "WHERE (accepted_at,id) > (?1,?2) AND correlation_key = ?3 ORDER BY accepted_at,id LIMIT ?4",
@@ -956,7 +956,8 @@ fn measure_ready_cursor_pages(
             )?;
             let (old_sql, old_rows, old_sql_vm_steps) = measure(connection, OLD_SQL, &cursor)?;
             let (range_sql, range_rows, range_sql_vm_steps) = measure(connection, RANGE_SQL, &cursor)?;
-            // Both budgeted attempts fall back to the same production split-index query.
+            // Both budgeted attempts fall back to the same production
+            // split-index query.
             let old_budget = execute_with_budget(connection, OLD_SQL, SPLIT_SQL, &cursor)?;
             let range_budget = execute_with_budget(connection, RANGE_SQL, SPLIT_SQL, &cursor)?;
             reports.push(ReadyCursorReport {

@@ -194,8 +194,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     // The initial store owner is released before the service takes ownership.
-    // The service and its handler remain alive after READY until the parent kills
-    // us.
+    // The service and its handler remain alive after READY until the parent
+    // kills us.
     store.release_owner(owner).await?;
     drop(store);
     let store = Arc::new(SqliteTaskStore::open(&path)?);

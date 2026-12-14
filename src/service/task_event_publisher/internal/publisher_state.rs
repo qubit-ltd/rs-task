@@ -157,8 +157,9 @@ impl PublisherState {
                 }
             }
             let wait = if failed { backoff } else { Duration::from_secs(1) };
-            // Notifications wake idle reads. Failures retain their finite backoff even
-            // under a sustained stream of new commits, avoiding an outage retry storm.
+            // Notifications wake idle reads. Failures retain their finite
+            // backoff even under a sustained stream of new commits, avoiding an
+            // outage retry storm.
             if failed {
                 if self.wait_after_failure(wait, &mut controls).await {
                     backoff = Duration::from_millis(25);

@@ -976,8 +976,9 @@ async fn run_round(
 ) -> Result<Outcome, Box<dyn std::error::Error>> {
     let db = temp.join(format!("wait-{round}-{waiters}-{}.sqlite", strategy.name()));
     initialize(&db)?;
-    // Open every participant before starting the timer or releasing the barrier.
-    // A failed open therefore returns directly instead of stranding waiters.
+    // Open every participant before starting the timer or releasing the
+    // barrier. A failed open therefore returns directly instead of stranding
+    // waiters.
     let mut readers = Vec::with_capacity(waiters);
     for index in 0..waiters {
         let connection = open_participant(&db, round, strategy, &format!("reader-{index}"))?;

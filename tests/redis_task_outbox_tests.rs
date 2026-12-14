@@ -796,9 +796,9 @@ async fn test_lost_xadd_reply_replays_the_same_event_identity() -> TestResult {
         "XADD committed upstream while its reply is held"
     );
     assert_eq!(store.list_event_outbox(128).await?.len(), 3);
-    // Keep later retries unavailable while the first, already applied XADD loses
-    // its reply. Docker completion and the facade error counter prove both
-    // fault boundaries.
+    // Keep later retries unavailable while the first, already applied XADD
+    // loses its reply. Docker completion and the facade error counter prove
+    // both fault boundaries.
     redis.stop()?;
     gate.release_without_reply();
     tokio::time::timeout(DEADLINE, async {

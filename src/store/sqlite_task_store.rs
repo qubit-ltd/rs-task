@@ -1203,7 +1203,8 @@ mod tests {
                         .map_err(super::failure)?;
                     entered_sender.send(()).expect("test observes transaction entry");
                     // A dropped test continuation also lets the blocking worker
-                    // exit on assertion failure instead of hanging runtime teardown.
+                    // exit on assertion failure instead of hanging runtime
+                    // teardown.
                     continue_receiver.recv().map_err(super::failure)?;
                     transaction.commit().map_err(super::failure)?;
                     committed_sender.send(()).expect("test observes commit");
