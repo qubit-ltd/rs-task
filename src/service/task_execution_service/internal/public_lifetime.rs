@@ -6,7 +6,6 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 use std::sync::Weak;
-use std::sync::atomic::Ordering;
 
 use super::TypedServiceCore;
 
@@ -21,7 +20,7 @@ impl Drop for PublicLifetime {
     /// Notifies the service core when the final public handle is dropped.
     fn drop(&mut self) {
         if let Some(core) = self.core.upgrade() {
-            core.public_gone.store(true, Ordering::Release);
+            core.public_gone.store(true);
             core.request_shutdown();
         }
     }

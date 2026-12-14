@@ -7,10 +7,9 @@
 // =============================================================================
 //! Shared state and the sequential outbox publication loop.
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
+
+use qubit_atomic::Atomic;
 
 use qubit_event_bus::AsyncEventBus;
 use qubit_event_bus::model::AdmissionRequirement;
@@ -41,9 +40,9 @@ pub(in crate::service::task_event_publisher) struct PublisherState {
     /// One-shot signal interrupting failure backoff when shutdown first starts.
     pub(in crate::service::task_event_publisher) close_changed: Notify,
     /// Requests draining followed by worker exit.
-    pub(in crate::service::task_event_publisher) closing: AtomicBool,
+    pub(in crate::service::task_event_publisher) closing: Atomic<bool>,
     /// Last observed bounded page count, adjusted after confirmed deletion.
-    pub(in crate::service::task_event_publisher) pending: AtomicUsize,
+    pub(in crate::service::task_event_publisher) pending: Atomic<usize>,
     /// Process-local lifecycle publication outcomes.
     pub(in crate::service::task_event_publisher) counters: Counters,
     /// Latest publication or storage diagnostic retained for shutdown.
@@ -74,8 +73,8 @@ impl PublisherState {
             topic,
             changed: Notify::new(),
             close_changed: Notify::new(),
-            closing: AtomicBool::new(false),
-            pending: AtomicUsize::new(0),
+            closing: Atomic::<bool>::new(false),
+            pending: Atomic::<usize>::new(0),
             counters: Counters::default(),
             last_error: parking_lot::Mutex::new(None),
             failure: parking_lot::Mutex::new(None),
@@ -104,8 +103,8 @@ impl PublisherState {
             let mut failed = false;
             match page {
                 Ok(entries) if entries.is_empty() => {
-                    self.pending.store(0, Ordering::Release);
-                    if self.closing.load(Ordering::Acquire) {
+                    self.pending.store(0);
+                    if self.closing.load() {
                         if self.process_queued_controls(&mut controls).await {
                             continue;
                         }
@@ -121,7 +120,7 @@ impl PublisherState {
                     }
                 }
                 Ok(entries) => {
-                    self.pending.store(entries.len(), Ordering::Release);
+                    self.pending.store(entries.len());
                     for entry in entries {
                         self.clear_failure_if_head_changed(&entry);
                         if self.process_queued_controls(&mut controls).await {
@@ -129,7 +128,7 @@ impl PublisherState {
                             break;
                         }
                         if let Err(error) = self.publish(&entry).await {
-                            self.counters.failed.fetch_add(1, Ordering::Relaxed);
+                            self.counters.failed.relaxed().fetch_inc();
                             *self.last_error.lock() = Some(error.clone());
                             *self.failure.lock() = Some(NotificationFailure {
                                 task_id: entry.task_id,
@@ -141,7 +140,7 @@ impl PublisherState {
                             break;
                         }
                         self.clear_failure_for(&entry);
-                        self.pending.fetch_sub(1, Ordering::AcqRel);
+                        self.pending.fetch_dec();
                     }
                     if !failed {
                         backoff = Duration::from_millis(25);
@@ -153,7 +152,7 @@ impl PublisherState {
                     }
                 }
                 Err(error) => {
-                    self.counters.failed.fetch_add(1, Ordering::Relaxed);
+                    self.counters.failed.relaxed().fetch_inc();
                     *self.last_error.lock() = Some(error.to_string());
                     failed = true;
                 }
@@ -339,7 +338,7 @@ impl PublisherState {
             .mark_event_published(entry.task_id, entry.state_version)
             .await
             .map_err(|error| error.to_string())?;
-        self.counters.published.fetch_add(1, Ordering::Relaxed);
+        self.counters.published.relaxed().fetch_inc();
         Ok(())
     }
 }
@@ -430,14 +429,14 @@ mod tests {
         let registry = AsyncEventBusRegistry::with_local().expect("local registry");
         let bus = Arc::new(registry.create(&EventBusConfig::default()).await.expect("local bus"));
         let state = PublisherState::new(store.clone(), bus, Topic::new("task.lifecycle").expect("topic"));
-        state.closing.store(true, std::sync::atomic::Ordering::Release);
+        state.closing.store(true);
 
         let (_sender, receiver) = mpsc::channel(4);
         tokio::time::timeout(Duration::from_secs(1), state.run(receiver))
             .await
             .expect("closed empty publisher exits promptly");
 
-        assert_eq!(state.pending.load(std::sync::atomic::Ordering::Acquire), 0);
+        assert_eq!(state.pending.load(), 0);
         store.release_owner(owner).await.expect("store owner is released");
         drop(state);
         drop(store);

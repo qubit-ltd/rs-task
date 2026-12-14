@@ -6,7 +6,6 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 
 use super::TypedServiceCore;
 
@@ -20,7 +19,7 @@ impl Drop for InFlightGuard {
     /// Decrements the active-operation count and wakes shutdown and scheduler
     /// waiters.
     fn drop(&mut self) {
-        self.0.in_flight.fetch_sub(1, Ordering::AcqRel);
+        self.0.in_flight.fetch_dec();
         self.0.in_flight_changed.notify_waiters();
         self.0.scheduler_changed.notify_one();
     }
