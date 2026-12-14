@@ -10,6 +10,7 @@ name = "task_service"
 path = "../../../examples/task_service.rs"
 
 [dependencies]
+qubit-atomic = { version = "^0.19", path = "../../../../rs-atomic" }
 qubit-event-bus = { version = "^0.21", features = ["discovery"] }
 qubit-event-bus-redis = "^0.7"
 qubit-spi = "^0.14"

@@ -16,13 +16,12 @@ use std::net::TcpListener;
 use std::net::TcpStream;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::Ordering;
 use std::thread::JoinHandle;
 use std::thread::sleep;
 use std::thread::spawn;
 use std::time::Duration;
 
+use qubit_atomic::Atomic;
 use redis::Client;
 use redis::ConnectionAddr;
 
@@ -37,7 +36,7 @@ type ReplyReplacement = Option<(Vec<u8>, Vec<u8>)>;
 /// Forwards RESP traffic and pauses after the selected command is applied.
 pub struct ControlledRedis {
     address: String,
-    stop: Arc<AtomicBool>,
+    stop: Arc<Atomic<bool>>,
     gate: Arc<ReplyGate>,
     replacement: Arc<Mutex<ReplyReplacement>>,
     workers: Arc<Mutex<Vec<JoinHandle<()>>>>,
@@ -66,7 +65,7 @@ impl ControlledRedis {
         let listener = TcpListener::bind("127.0.0.1:0")?;
         listener.set_nonblocking(true)?;
         let address = listener.local_addr()?.to_string();
-        let stop = Arc::new(AtomicBool::new(false));
+        let stop = Arc::new(Atomic::<bool>::new(false));
         let gate = Arc::new(ReplyGate::default());
         let replacement = Arc::new(Mutex::new(None));
         let thread_replacement = Arc::clone(&replacement);
@@ -75,7 +74,7 @@ impl ControlledRedis {
         let workers = Arc::new(Mutex::new(Vec::new()));
         let listener_workers = Arc::clone(&workers);
         let listener_thread = spawn(move || {
-            while !thread_stop.load(Ordering::Relaxed) {
+            while !thread_stop.load_relaxed() {
                 match listener.accept() {
                     Ok((client, _)) => {
                         let upstream = upstream.clone();
@@ -145,7 +144,7 @@ impl Drop for ControlledRedis {
     /// mutex may panic while releasing the gate. Join errors are
     /// deliberately ignored.
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
+        self.stop.store_relaxed(true);
         self.gate.release();
         let _ = TcpStream::connect(&self.address);
         if let Some(listener_thread) = self.listener_thread.take() {

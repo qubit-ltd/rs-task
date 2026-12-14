@@ -12,10 +12,8 @@ mod request_info;
 
 use std::num::NonZeroUsize;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 
+use qubit_atomic::Atomic;
 use qubit_id::Id;
 use rusqlite::Connection;
 use rusqlite::ErrorCode;
@@ -42,9 +40,9 @@ const MAX_ACCEPTANCE_PROGRESS_CALLBACKS: usize = 2;
 #[derive(Clone)]
 pub(in crate::store::sqlite_task_store) struct ReadyQuery {
     /// Enables the VM budget only while an acceptance-order scan is active.
-    active: Arc<AtomicBool>,
+    active: Arc<Atomic<bool>>,
     /// Counts progress callbacks for the active acceptance-order scan.
-    progress_calls: Arc<AtomicUsize>,
+    progress_calls: Arc<Atomic<usize>>,
 }
 
 impl ReadyQuery {
@@ -62,16 +60,16 @@ impl ReadyQuery {
     ///
     /// Returns an error if SQLite cannot install the callback.
     pub(in crate::store::sqlite_task_store) fn install(connection: &mut Connection) -> Result<Self, StoreError> {
-        let active = Arc::new(AtomicBool::new(false));
-        let progress_calls = Arc::new(AtomicUsize::new(0));
+        let active = Arc::new(Atomic::<bool>::new(false));
+        let progress_calls = Arc::new(Atomic::<usize>::new(0));
         let callback_active = Arc::clone(&active);
         let callback_calls = Arc::clone(&progress_calls);
         connection
             .progress_handler(
                 ACCEPTANCE_PROGRESS_INTERVAL,
                 Some(move || {
-                    callback_active.load(Ordering::Relaxed)
-                        && callback_calls.fetch_add(1, Ordering::Relaxed) + 1 >= MAX_ACCEPTANCE_PROGRESS_CALLBACKS
+                    callback_active.load_relaxed()
+                        && callback_calls.relaxed().fetch_inc() + 1 >= MAX_ACCEPTANCE_PROGRESS_CALLBACKS
                 }),
             )
             .map_err(failure)?;
@@ -80,13 +78,13 @@ impl ReadyQuery {
 
     /// Resets the progress count and enables the scan budget.
     fn start(&self) {
-        self.progress_calls.store(0, Ordering::Relaxed);
-        self.active.store(true, Ordering::Relaxed);
+        self.progress_calls.store_relaxed(0);
+        self.active.store_relaxed(true);
     }
 
     /// Disables the scan budget after the acceptance query completes.
     fn stop(&self) {
-        self.active.store(false, Ordering::Relaxed);
+        self.active.store_relaxed(false);
     }
 }
 
@@ -396,7 +394,6 @@ fn decode_summary(id: String, request_json: &str, lifecycle_json: &str) -> Resul
 #[cfg(test)]
 mod tests {
     use std::num::NonZeroUsize;
-    use std::sync::atomic::Ordering;
 
     use qubit_id::Id;
     use rusqlite::Connection;
@@ -578,7 +575,7 @@ mod tests {
             let page = list_ready_queued_with_budget(&mut connection, None, NonZeroUsize::new(1).unwrap(), 0, &budget)
                 .unwrap();
             assert!(page.records.is_empty());
-            budget.progress_calls.load(Ordering::Relaxed)
+            budget.progress_calls.load_relaxed()
         }
 
         let small_calls = measure(1_000);
@@ -637,7 +634,7 @@ mod tests {
             (9_001..=9_016).collect::<Vec<_>>()
         );
         assert_eq!(page.next, Some(TaskCursor::from(page.records.last().unwrap())));
-        assert_eq!(budget.progress_calls.load(Ordering::Relaxed), 0);
+        assert_eq!(budget.progress_calls.load_relaxed(), 0);
     }
 
     #[test]

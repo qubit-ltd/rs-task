@@ -11,10 +11,9 @@ use std::io;
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::AtomicU64;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+use qubit_atomic::Atomic;
 use qubit_codec::ValueBytesCodecDescriptor;
 use qubit_codec::ValueBytesCodecRegistration;
 use qubit_codec::ValueBytesCodecRegistry;
@@ -108,11 +107,11 @@ static JSON_CODEC: ValueBytesCodecRegistration = ValueCodecRegistration::new(
 
 /// Generates distinct deterministic IDs for tasks created by the fixture
 /// service.
-struct WorkerIds(AtomicU64);
+struct WorkerIds(Atomic<u64>);
 
 impl IdGenerator<Id, IdGenerationError> for WorkerIds {
     fn generate(&self) -> Result<Id, IdGenerationError> {
-        Ok(Id::new(self.0.fetch_add(1, Ordering::Relaxed)))
+        Ok(Id::new(self.0.relaxed().fetch_inc()))
     }
 }
 
@@ -205,7 +204,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut builder = TaskExecutionServiceBuilder::new(
         Arc::clone(&store) as Arc<dyn TaskStore>,
         codecs,
-        Arc::new(WorkerIds(AtomicU64::new(1_000_000))),
+        Arc::new(WorkerIds(Atomic::<u64>::new(1_000_000))),
     );
     builder.register_handler_with_options::<WorkerPayload, _>(
         TaskHandlerDescriptor::for_payload::<WorkerPayload>("crash-worker", 1),

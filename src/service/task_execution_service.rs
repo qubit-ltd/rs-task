@@ -9,13 +9,11 @@ use std::collections::HashMap;
 use std::panic::AssertUnwindSafe;
 use std::panic::resume_unwind;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use futures::FutureExt;
 use parking_lot::Mutex;
+use qubit_atomic::Atomic;
 use qubit_codec::ValueBytesCodecRegistry;
 #[cfg(feature = "event-bus")]
 use qubit_event_bus::spi::DurabilityCapability;
@@ -190,7 +188,7 @@ impl TaskExecutionService {
             owner_guard: tokio::sync::Mutex::new(None),
             admission: Arc::new(tokio::sync::RwLock::new(())),
             scheduler_changed: tokio::sync::Notify::new(),
-            scheduler_stopped: AtomicBool::new(false),
+            scheduler_stopped: Atomic::<bool>::new(false),
             scheduler_stopped_changed: tokio::sync::Notify::new(),
             max_running_tasks: options.max_running_tasks,
             scan_page_size: options.scan_page_size,
@@ -198,14 +196,14 @@ impl TaskExecutionService {
             max_attempts: options.max_attempts,
             retry_policy: options.retry_policy,
             fault: Mutex::new(None),
-            in_flight: AtomicUsize::new(0),
+            in_flight: Atomic::<usize>::new(0),
             in_flight_changed: tokio::sync::Notify::new(),
-            shutting_down: AtomicBool::new(false),
+            shutting_down: Atomic::<bool>::new(false),
             shutdown_changed: tokio::sync::Notify::new(),
             shutdown_completed: tokio::sync::Notify::new(),
             shutdown_progress: Mutex::new(ShutdownProgress::default()),
-            public_gone: AtomicBool::new(false),
-            owner_released: AtomicBool::new(false),
+            public_gone: Atomic::<bool>::new(false),
+            owner_released: Atomic::<bool>::new(false),
             #[cfg(feature = "event-bus")]
             publisher,
             #[cfg(feature = "event-bus")]
@@ -243,7 +241,7 @@ impl TaskExecutionService {
             {
                 scheduler.latch_fault("typed task scheduler panicked");
             }
-            scheduler_core.scheduler_stopped.store(true, Ordering::Release);
+            scheduler_core.scheduler_stopped.store(true);
             scheduler_core.scheduler_stopped_changed.notify_waiters();
         });
         let supervisor = service.runner();
@@ -387,7 +385,7 @@ impl TaskExecutionService {
     ) -> Result<AcceptOutcome, TaskServiceError> {
         let admission = Arc::clone(&self.core.admission).read_owned().await;
         self.runner().check_fault()?;
-        if self.core.shutting_down.load(Ordering::Acquire) {
+        if self.core.shutting_down.load() {
             return Err(TaskServiceError::ShuttingDown);
         }
         let codecs = Arc::clone(&self.core.codecs);
@@ -664,7 +662,7 @@ impl TaskExecutionService {
         observed: &crate::service::NotificationFailure,
         reason: &str,
     ) -> Result<(), TaskServiceError> {
-        if self.core.shutting_down.load(Ordering::Acquire) || self.core.owner_released.load(Ordering::Acquire) {
+        if self.core.shutting_down.load() || self.core.owner_released.load() {
             return Err(TaskServiceError::ShuttingDown);
         }
         let publisher = self
@@ -712,7 +710,7 @@ impl TaskExecutionService {
         let expected_state_version = observed.state_version;
         let admission = Arc::clone(&self.core.admission).read_owned().await;
         self.runner().check_fault()?;
-        if self.core.shutting_down.load(Ordering::Acquire) || self.core.owner_released.load(Ordering::Acquire) {
+        if self.core.shutting_down.load() || self.core.owner_released.load() {
             return Err(TaskServiceError::ShuttingDown);
         }
         let summary = self
@@ -812,7 +810,7 @@ impl TaskExecutionService {
     pub async fn request_cancel(&self, id: TaskId) -> Result<CancelOutcome, TaskServiceError> {
         let _admission = Arc::clone(&self.core.admission).read_owned().await;
         self.runner().check_fault()?;
-        if self.core.shutting_down.load(Ordering::Acquire) || self.core.owner_released.load(Ordering::Acquire) {
+        if self.core.shutting_down.load() || self.core.owner_released.load() {
             return Err(TaskServiceError::ShuttingDown);
         }
         let Some(summary) = self.runner().store_result(self.core.store.get_summary(id).await)? else {
@@ -999,7 +997,7 @@ impl TaskExecutionService {
             }
         };
         if start {
-            self.core.in_flight.fetch_add(1, Ordering::AcqRel);
+            self.core.in_flight.fetch_inc();
             let core = Arc::clone(&self.core);
             let kind_id = kind_id.to_owned();
             let task_flight = Arc::clone(&flight);

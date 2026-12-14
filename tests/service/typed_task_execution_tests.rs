@@ -10,12 +10,10 @@ use std::num::NonZeroU32;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::Mutex as StdMutex;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::AtomicU64;
-use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::time::Duration;
 
+use qubit_atomic::Atomic;
 use qubit_codec as codec;
 use qubit_codec::ValueBytesCodecDescriptor;
 use qubit_codec::ValueBytesCodecRegistry;
@@ -111,7 +109,7 @@ static CODEC_REGISTRATION: codec::ValueBytesCodecRegistration = ValueCodecRegist
     ),
 );
 
-struct Ids(AtomicU64);
+struct Ids(Atomic<u64>);
 
 struct GatedIds {
     entered: Notify,
@@ -142,7 +140,7 @@ impl id::IdGenerator for PanickingIds {
 
 impl id::IdGenerator for Ids {
     fn generate(&self) -> Result<id::Id, id::IdGenerationError> {
-        Ok(id::Id::new(self.0.fetch_add(1, Ordering::Relaxed)))
+        Ok(id::Id::new(self.0.relaxed().fetch_inc()))
     }
 }
 
@@ -193,11 +191,11 @@ impl TaskHandler<Counter> for PendingHandler {
     }
 }
 
-struct RetryOnceHandler(AtomicU64);
+struct RetryOnceHandler(Atomic<u64>);
 
 impl TaskHandler<Counter> for RetryOnceHandler {
     fn run<'a>(&'a self, _value: Counter, _context: TaskContext) -> TaskFuture<'a, task::handler::TaskRunResult> {
-        let attempt = self.0.fetch_add(1, Ordering::AcqRel);
+        let attempt = self.0.fetch_inc();
         Box::pin(async move {
             if attempt == 0 {
                 Err(TaskRunError {
@@ -244,13 +242,13 @@ impl TaskHandler<Counter> for LongDiagnosticHandler {
     }
 }
 
-struct RetryableFailureHandler(Arc<AtomicU64>);
+struct RetryableFailureHandler(Arc<Atomic<u64>>);
 
 impl TaskHandler<Counter> for RetryableFailureHandler {
     fn run<'a>(&'a self, _value: Counter, _context: TaskContext) -> TaskFuture<'a, task::handler::TaskRunResult> {
         let calls = Arc::clone(&self.0);
         Box::pin(async move {
-            calls.fetch_add(1, Ordering::AcqRel);
+            calls.fetch_inc();
             Err(TaskRunError {
                 category: "temporary".into(),
                 message: "retry me".into(),
@@ -261,8 +259,8 @@ impl TaskHandler<Counter> for RetryableFailureHandler {
 }
 
 struct ParallelismHandler {
-    active: AtomicU64,
-    maximum: AtomicU64,
+    active: Atomic<u64>,
+    maximum: Atomic<u64>,
     started: Arc<tokio::sync::Semaphore>,
     release: Arc<tokio::sync::Semaphore>,
 }
@@ -294,23 +292,23 @@ struct FailingListStore {
     inner: Arc<dyn TaskStore>,
     read_counts: StdMutex<HashMap<TaskId, (usize, usize)>>,
     target_summary: StdMutex<Option<task::model::TaskSummary>>,
-    fail_next_list: std::sync::atomic::AtomicBool,
-    fail_next_query: std::sync::atomic::AtomicBool,
-    fail_next_get: std::sync::atomic::AtomicBool,
-    fail_next_summary: std::sync::atomic::AtomicBool,
-    return_none_next_summary: std::sync::atomic::AtomicBool,
-    fail_next_state_checkpoint: std::sync::atomic::AtomicBool,
-    fail_next_start: std::sync::atomic::AtomicBool,
-    fail_next_transition: std::sync::atomic::AtomicBool,
-    conflict_next_transition: std::sync::atomic::AtomicBool,
-    advance_revision_on_conflict: std::sync::atomic::AtomicBool,
-    fail_next_release: std::sync::atomic::AtomicBool,
-    panic_next_release: std::sync::atomic::AtomicBool,
+    fail_next_list: Atomic<bool>,
+    fail_next_query: Atomic<bool>,
+    fail_next_get: Atomic<bool>,
+    fail_next_summary: Atomic<bool>,
+    return_none_next_summary: Atomic<bool>,
+    fail_next_state_checkpoint: Atomic<bool>,
+    fail_next_start: Atomic<bool>,
+    fail_next_transition: Atomic<bool>,
+    conflict_next_transition: Atomic<bool>,
+    advance_revision_on_conflict: Atomic<bool>,
+    fail_next_release: Atomic<bool>,
+    panic_next_release: Atomic<bool>,
     transition_gate: Option<Arc<TransitionCasGate>>,
 }
 
 struct TransitionCasGate {
-    armed: AtomicBool,
+    armed: Atomic<bool>,
     reached: Notify,
     release: tokio::sync::Semaphore,
 }
@@ -351,25 +349,25 @@ fn failing_store_with_inner(
         inner,
         read_counts: StdMutex::new(HashMap::new()),
         target_summary: StdMutex::new(None),
-        fail_next_list: std::sync::atomic::AtomicBool::new(false),
-        fail_next_query: std::sync::atomic::AtomicBool::new(false),
-        fail_next_get: std::sync::atomic::AtomicBool::new(false),
-        fail_next_summary: std::sync::atomic::AtomicBool::new(false),
-        return_none_next_summary: std::sync::atomic::AtomicBool::new(false),
-        fail_next_state_checkpoint: std::sync::atomic::AtomicBool::new(false),
-        fail_next_start: std::sync::atomic::AtomicBool::new(false),
-        fail_next_transition: std::sync::atomic::AtomicBool::new(false),
-        conflict_next_transition: std::sync::atomic::AtomicBool::new(false),
-        advance_revision_on_conflict: std::sync::atomic::AtomicBool::new(false),
-        fail_next_release: std::sync::atomic::AtomicBool::new(false),
-        panic_next_release: std::sync::atomic::AtomicBool::new(false),
+        fail_next_list: Atomic::<bool>::new(false),
+        fail_next_query: Atomic::<bool>::new(false),
+        fail_next_get: Atomic::<bool>::new(false),
+        fail_next_summary: Atomic::<bool>::new(false),
+        return_none_next_summary: Atomic::<bool>::new(false),
+        fail_next_state_checkpoint: Atomic::<bool>::new(false),
+        fail_next_start: Atomic::<bool>::new(false),
+        fail_next_transition: Atomic::<bool>::new(false),
+        conflict_next_transition: Atomic::<bool>::new(false),
+        advance_revision_on_conflict: Atomic::<bool>::new(false),
+        fail_next_release: Atomic::<bool>::new(false),
+        panic_next_release: Atomic::<bool>::new(false),
         transition_gate,
     })
 }
 
 struct DefaultSummaryStore {
     inner: Arc<dyn TaskStore>,
-    encoded_reads: AtomicU64,
+    encoded_reads: Atomic<u64>,
 }
 
 impl TaskStore for DefaultSummaryStore {
@@ -387,7 +385,7 @@ impl TaskStore for DefaultSummaryStore {
         &'a self,
         id: TaskId,
     ) -> TaskFuture<'a, Result<Option<task::model::StoredTask>, task::store::StoreError>> {
-        self.encoded_reads.fetch_add(1, Ordering::AcqRel);
+        self.encoded_reads.fetch_inc();
         self.inner.get_encoded_task(id)
     }
     fn get_state_checkpoint<'a>(
@@ -453,10 +451,10 @@ impl TaskStore for DefaultSummaryStore {
 async fn test_typed_service_lifecycle_uses_default_summary_fallback() {
     let store = Arc::new(DefaultSummaryStore {
         inner: Arc::new(MemoryTaskStore::new(16)),
-        encoded_reads: AtomicU64::new(0),
+        encoded_reads: Atomic::<u64>::new(0),
     });
     let mut builder =
-        TaskExecutionServiceBuilder::new(store.clone(), registry(), Arc::new(Ids(AtomicU64::new(19_021))));
+        TaskExecutionServiceBuilder::new(store.clone(), registry(), Arc::new(Ids(Atomic::<u64>::new(19_021))));
     builder
         .register_handler_with_options::<Counter, _>(
             descriptor(CancellationMode::Cooperative),
@@ -472,7 +470,7 @@ async fn test_typed_service_lifecycle_uses_default_summary_fallback() {
         wait_for_terminal(&service, accepted.summary.id).await,
         TaskState::Succeeded
     );
-    assert!(store.encoded_reads.load(Ordering::Acquire) >= 2);
+    assert!(store.encoded_reads.load() >= 2);
     service.shutdown().await.expect("legacy store lifecycle completes");
 }
 
@@ -502,12 +500,13 @@ async fn test_service_get_uses_summary_specific_store_method() {
         .expect("task record is accepted");
     let store = failing_store_with_inner(inner, None);
     *store.target_summary.lock().unwrap() = Some(accepted.summary.clone());
-    let service = TaskExecutionServiceBuilder::new(store.clone(), registry(), Arc::new(Ids(AtomicU64::new(19_005))))
-        .build()
-        .await
-        .expect("service starts");
+    let service =
+        TaskExecutionServiceBuilder::new(store.clone(), registry(), Arc::new(Ids(Atomic::<u64>::new(19_005))))
+            .build()
+            .await
+            .expect("service starts");
 
-    store.fail_next_get.store(true, Ordering::Release);
+    store.fail_next_get.store(true);
     assert_eq!(service.get_summary(id).await.unwrap(), Some(accepted.summary));
     service.shutdown().await.expect("service shuts down");
 }
@@ -531,7 +530,7 @@ async fn assert_state_coordination_summary_reads(store: Arc<FailingListStore>, i
     let started = Arc::new(tokio::sync::Semaphore::new(0));
     let release = Arc::new(tokio::sync::Semaphore::new(0));
     let mut builder =
-        TaskExecutionServiceBuilder::new(store.clone(), registry(), Arc::new(Ids(AtomicU64::new(id_seed))));
+        TaskExecutionServiceBuilder::new(store.clone(), registry(), Arc::new(Ids(Atomic::<u64>::new(id_seed))));
     builder
         .register_handler_with_options::<Counter, _>(
             descriptor(CancellationMode::Cooperative),
@@ -641,11 +640,14 @@ async fn assert_cancel_reads_summary_only(state: TaskState, retry_not_before_ms:
     let id = TaskId::from_id(id::Id::new(id_value));
     let seeded = seed_lifecycle_task(inner.as_ref(), id, state, retry_not_before_ms).await;
     let store = failing_store_with_inner(inner.clone(), None);
-    let service =
-        TaskExecutionServiceBuilder::new(store.clone(), registry(), Arc::new(Ids(AtomicU64::new(id_value + 1))))
-            .build()
-            .await
-            .expect("service starts");
+    let service = TaskExecutionServiceBuilder::new(
+        store.clone(),
+        registry(),
+        Arc::new(Ids(Atomic::<u64>::new(id_value + 1))),
+    )
+    .build()
+    .await
+    .expect("service starts");
     store.read_counts.lock().unwrap().clear();
 
     assert_eq!(
@@ -692,10 +694,11 @@ async fn test_typed_service_resume_blocked_summary_reads() {
     )
     .await;
     let store = failing_store_with_inner(inner.clone(), None);
-    let service = TaskExecutionServiceBuilder::new(store.clone(), registry(), Arc::new(Ids(AtomicU64::new(19_020))))
-        .build()
-        .await
-        .expect("service starts");
+    let service =
+        TaskExecutionServiceBuilder::new(store.clone(), registry(), Arc::new(Ids(Atomic::<u64>::new(19_020))))
+            .build()
+            .await
+            .expect("service starts");
     store.read_counts.lock().unwrap().clear();
 
     let resumed = service.resume_blocked(&blocked).await.unwrap();
@@ -739,7 +742,7 @@ impl TaskStore for FailingListStore {
         id: TaskId,
     ) -> TaskFuture<'a, Result<Option<task::model::StoredTask>, task::store::StoreError>> {
         self.read_counts.lock().unwrap().entry(id).or_default().0 += 1;
-        if self.fail_next_get.swap(false, Ordering::AcqRel) {
+        if self.fail_next_get.fetch_clear() {
             Box::pin(async { Err(task::store::StoreError::Failure("injected get failure".into())) })
         } else {
             self.inner.get_encoded_task(id)
@@ -750,9 +753,9 @@ impl TaskStore for FailingListStore {
         id: TaskId,
     ) -> TaskFuture<'a, Result<Option<task::model::TaskSummary>, task::store::StoreError>> {
         self.read_counts.lock().unwrap().entry(id).or_default().1 += 1;
-        if self.return_none_next_summary.swap(false, Ordering::AcqRel) {
+        if self.return_none_next_summary.fetch_clear() {
             Box::pin(async { Ok(None) })
-        } else if self.fail_next_summary.swap(false, Ordering::AcqRel) {
+        } else if self.fail_next_summary.fetch_clear() {
             Box::pin(async { Err(task::store::StoreError::Failure("injected summary failure".into())) })
         } else if let Some(summary) = self.target_summary.lock().unwrap().clone()
             && summary.id == id
@@ -766,7 +769,7 @@ impl TaskStore for FailingListStore {
         &'a self,
         id: TaskId,
     ) -> TaskFuture<'a, Result<Option<task::model::TaskStateCheckpoint>, task::store::StoreError>> {
-        if self.fail_next_state_checkpoint.swap(false, Ordering::AcqRel) {
+        if self.fail_next_state_checkpoint.fetch_clear() {
             Box::pin(async {
                 Err(task::store::StoreError::Failure(
                     "injected state checkpoint failure".into(),
@@ -780,7 +783,7 @@ impl TaskStore for FailingListStore {
         &'a self,
         command: task::model::StartCommand,
     ) -> TaskFuture<'a, Result<task::model::TaskSummary, task::store::StoreError>> {
-        if self.fail_next_start.swap(false, Ordering::AcqRel) {
+        if self.fail_next_start.fetch_clear() {
             Box::pin(async { Err(task::store::StoreError::Failure("injected start failure".into())) })
         } else {
             self.inner.start_encoded(command)
@@ -791,13 +794,13 @@ impl TaskStore for FailingListStore {
         command: task::model::TransitionCommand,
     ) -> TaskFuture<'a, Result<task::model::TaskSummary, task::store::StoreError>> {
         if let Some(gate) = &self.transition_gate
-            && self.conflict_next_transition.load(Ordering::Acquire)
+            && self.conflict_next_transition.load()
             && matches!(command.state, TaskState::Running)
             && command.cancel_requested
             && command.cancel_error.is_none()
-            && gate.armed.swap(false, Ordering::AcqRel)
+            && gate.armed.fetch_clear()
         {
-            self.conflict_next_transition.store(false, Ordering::Release);
+            self.conflict_next_transition.store(false);
             let gate = Arc::clone(gate);
             Box::pin(async move {
                 gate.reached.notify_one();
@@ -808,8 +811,8 @@ impl TaskStore for FailingListStore {
                     .forget();
                 Err(task::store::StoreError::Conflict)
             })
-        } else if self.conflict_next_transition.swap(false, Ordering::AcqRel) {
-            let advance = self.advance_revision_on_conflict.swap(false, Ordering::AcqRel);
+        } else if self.conflict_next_transition.fetch_clear() {
+            let advance = self.advance_revision_on_conflict.fetch_clear();
             Box::pin(async move {
                 if advance {
                     let summary = self.inner.get_summary(command.id).await?.expect("task remains present");
@@ -831,7 +834,7 @@ impl TaskStore for FailingListStore {
             })
         } else if let Some(gate) = &self.transition_gate
             && (command.state.is_terminal() || matches!(&command.state, TaskState::Queued))
-            && gate.armed.swap(false, Ordering::AcqRel)
+            && gate.armed.fetch_clear()
         {
             Box::pin(async move {
                 gate.reached.notify_one();
@@ -842,7 +845,7 @@ impl TaskStore for FailingListStore {
                     .forget();
                 self.inner.transition_encoded(command).await
             })
-        } else if self.fail_next_transition.swap(false, Ordering::AcqRel) {
+        } else if self.fail_next_transition.fetch_clear() {
             Box::pin(async { Err(task::store::StoreError::Failure("injected transition failure".into())) })
         } else {
             self.inner.transition_encoded(command)
@@ -858,7 +861,7 @@ impl TaskStore for FailingListStore {
         &'a self,
         query: TaskQuery,
     ) -> TaskFuture<'a, Result<task::model::TaskPage, task::store::StoreError>> {
-        if self.fail_next_query.swap(false, Ordering::AcqRel) {
+        if self.fail_next_query.fetch_clear() {
             Box::pin(async { Err(task::store::StoreError::Failure("injected list failure".into())) })
         } else {
             self.inner.list_encoded(query)
@@ -870,7 +873,7 @@ impl TaskStore for FailingListStore {
         limit: std::num::NonZeroUsize,
         now_ms: u64,
     ) -> TaskFuture<'a, Result<task::model::TaskPage, task::store::StoreError>> {
-        if self.fail_next_list.swap(false, Ordering::AcqRel) {
+        if self.fail_next_list.fetch_clear() {
             Box::pin(async { Err(task::store::StoreError::Failure("injected list failure".into())) })
         } else {
             self.inner.list_ready_queued(after, limit, now_ms)
@@ -893,10 +896,10 @@ impl TaskStore for FailingListStore {
         &'a self,
         epoch: task::model::OwnerEpoch,
     ) -> TaskFuture<'a, Result<(), task::store::StoreError>> {
-        if self.panic_next_release.swap(false, Ordering::AcqRel) {
+        if self.panic_next_release.fetch_clear() {
             panic!("injected release panic");
         }
-        if self.fail_next_release.swap(false, Ordering::AcqRel) {
+        if self.fail_next_release.fetch_clear() {
             return Box::pin(async { Err(task::store::StoreError::Failure("injected release failure".into())) });
         }
         self.inner.release_owner(epoch)
@@ -907,14 +910,14 @@ struct BuildGateStore {
     inner: Arc<dyn TaskStore>,
     entered: tokio::sync::Notify,
     resume: tokio::sync::Semaphore,
-    first_list: std::sync::atomic::AtomicBool,
+    first_list: Atomic<bool>,
     owner_gate: Option<Arc<OwnerAcquireGate>>,
     #[cfg(feature = "sqlite")]
     submission_gate: Option<Arc<SubmissionStoreGate>>,
     #[cfg(feature = "sqlite")]
     fail_next_accept: bool,
     #[cfg(feature = "sqlite")]
-    panic_next_accept_constructor: std::sync::atomic::AtomicBool,
+    panic_next_accept_constructor: Atomic<bool>,
 }
 
 struct OwnerAcquireGate {
@@ -961,7 +964,7 @@ struct SubmissionStoreGate {
     scanned: Notify,
     accepted: Notify,
     release: Arc<tokio::sync::Semaphore>,
-    armed: AtomicBool,
+    armed: Atomic<bool>,
     pause_before_commit: bool,
     panic_after_release: bool,
     panic_inner_constructor_after_release: bool,
@@ -1116,14 +1119,14 @@ impl BuildGateStore {
             inner,
             entered: tokio::sync::Notify::new(),
             resume: tokio::sync::Semaphore::new(0),
-            first_list: std::sync::atomic::AtomicBool::new(true),
+            first_list: Atomic::<bool>::new(true),
             owner_gate: None,
             #[cfg(feature = "sqlite")]
             submission_gate: None,
             #[cfg(feature = "sqlite")]
             fail_next_accept: false,
             #[cfg(feature = "sqlite")]
-            panic_next_accept_constructor: std::sync::atomic::AtomicBool::new(false),
+            panic_next_accept_constructor: Atomic::<bool>::new(false),
         }
     }
 
@@ -1133,11 +1136,11 @@ impl BuildGateStore {
             inner,
             entered: tokio::sync::Notify::new(),
             resume: tokio::sync::Semaphore::new(0),
-            first_list: std::sync::atomic::AtomicBool::new(false),
+            first_list: Atomic::<bool>::new(false),
             owner_gate: None,
             submission_gate: Some(gate),
             fail_next_accept: false,
-            panic_next_accept_constructor: std::sync::atomic::AtomicBool::new(false),
+            panic_next_accept_constructor: Atomic::<bool>::new(false),
         }
     }
 
@@ -1147,11 +1150,11 @@ impl BuildGateStore {
             inner,
             entered: tokio::sync::Notify::new(),
             resume: tokio::sync::Semaphore::new(0),
-            first_list: std::sync::atomic::AtomicBool::new(false),
+            first_list: Atomic::<bool>::new(false),
             owner_gate: None,
             submission_gate: None,
             fail_next_accept: true,
-            panic_next_accept_constructor: std::sync::atomic::AtomicBool::new(false),
+            panic_next_accept_constructor: Atomic::<bool>::new(false),
         }
     }
 
@@ -1163,13 +1166,13 @@ impl BuildGateStore {
                 scanned: Notify::new(),
                 accepted: Notify::new(),
                 release: Arc::new(tokio::sync::Semaphore::new(0)),
-                armed: AtomicBool::new(false),
+                armed: Atomic::<bool>::new(false),
                 pause_before_commit: false,
                 panic_after_release: false,
                 panic_inner_constructor_after_release: false,
             }),
         );
-        store.panic_next_accept_constructor.store(true, Ordering::Release);
+        store.panic_next_accept_constructor.store(true);
         store
     }
 }
@@ -1211,7 +1214,7 @@ impl TaskStore for BuildGateStore {
         request: StoredTaskRequest,
     ) -> TaskFuture<'a, Result<task::model::AcceptOutcome, task::store::StoreError>> {
         #[cfg(feature = "sqlite")]
-        if self.panic_next_accept_constructor.swap(false, Ordering::AcqRel) {
+        if self.panic_next_accept_constructor.fetch_clear() {
             panic!("controlled acceptance constructor panic");
         }
         #[cfg(feature = "sqlite")]
@@ -1220,7 +1223,7 @@ impl TaskStore for BuildGateStore {
         }
         #[cfg(feature = "sqlite")]
         if let Some(gate) = &self.submission_gate
-            && gate.armed.swap(false, Ordering::AcqRel)
+            && gate.armed.fetch_clear()
         {
             let gate = Arc::clone(gate);
             return Box::pin(async move {
@@ -1302,7 +1305,7 @@ impl TaskStore for BuildGateStore {
         query: TaskQuery,
     ) -> TaskFuture<'a, Result<task::model::TaskPage, task::store::StoreError>> {
         Box::pin(async move {
-            if self.first_list.swap(false, Ordering::AcqRel) {
+            if self.first_list.fetch_clear() {
                 self.entered.notify_one();
                 let permit = self
                     .resume
@@ -1393,7 +1396,7 @@ async fn test_build_cancellation_after_owner_acquire_releases_sqlite_epoch() {
     acquired.as_mut().enable();
     let first_store: Arc<dyn TaskStore> = wrapped;
     let build = tokio::spawn(async move {
-        TaskExecutionServiceBuilder::new(first_store, registry(), Arc::new(Ids(AtomicU64::new(1))))
+        TaskExecutionServiceBuilder::new(first_store, registry(), Arc::new(Ids(Atomic::<u64>::new(1))))
             .build()
             .await
     });
@@ -1410,7 +1413,7 @@ async fn test_build_cancellation_after_owner_acquire_releases_sqlite_epoch() {
                 Ok(second) => {
                     let second: Arc<dyn TaskStore> = Arc::new(second);
                     let service =
-                        TaskExecutionServiceBuilder::new(second, registry(), Arc::new(Ids(AtomicU64::new(2))))
+                        TaskExecutionServiceBuilder::new(second, registry(), Arc::new(Ids(Atomic::<u64>::new(2))))
                             .build()
                             .await
                             .expect("second service builds after cleanup");
@@ -1436,7 +1439,7 @@ async fn test_build_cancellation_releases_memory_owner() {
     entered.as_mut().enable();
     let first_store: Arc<dyn TaskStore> = gate.clone();
     let build = tokio::spawn(async move {
-        TaskExecutionServiceBuilder::new(first_store, registry(), Arc::new(Ids(AtomicU64::new(1))))
+        TaskExecutionServiceBuilder::new(first_store, registry(), Arc::new(Ids(Atomic::<u64>::new(1))))
             .build()
             .await
     });
@@ -1447,7 +1450,7 @@ async fn test_build_cancellation_releases_memory_owner() {
     let _ = build.await;
     tokio::time::timeout(std::time::Duration::from_secs(2), async {
         loop {
-            match TaskExecutionServiceBuilder::new(Arc::clone(&inner), registry(), Arc::new(Ids(AtomicU64::new(2))))
+            match TaskExecutionServiceBuilder::new(Arc::clone(&inner), registry(), Arc::new(Ids(Atomic::<u64>::new(2))))
                 .build()
                 .await
             {
@@ -1485,7 +1488,7 @@ async fn test_build_cancellation_releases_sqlite_file_lock() {
         entered.as_mut().enable();
         let first_store: Arc<dyn TaskStore> = gate.clone();
         let build = tokio::spawn(async move {
-            TaskExecutionServiceBuilder::new(first_store, registry(), Arc::new(Ids(AtomicU64::new(1))))
+            TaskExecutionServiceBuilder::new(first_store, registry(), Arc::new(Ids(Atomic::<u64>::new(1))))
                 .build()
                 .await
         });
@@ -1502,7 +1505,7 @@ async fn test_build_cancellation_releases_sqlite_file_lock() {
                 Ok(second) => {
                     let second: Arc<dyn TaskStore> = Arc::new(second);
                     let service =
-                        TaskExecutionServiceBuilder::new(second, registry(), Arc::new(Ids(AtomicU64::new(2))))
+                        TaskExecutionServiceBuilder::new(second, registry(), Arc::new(Ids(Atomic::<u64>::new(2))))
                             .build()
                             .await
                             .expect("second SQLite service builds");
@@ -1533,14 +1536,14 @@ async fn test_cancelled_sqlite_build_cleanup_recovers_after_transient_release_fa
     let gate = Arc::new(BuildGateStore::new(Arc::clone(&inner)));
     let gated: Arc<dyn TaskStore> = gate.clone();
     let wrapped = failing_store_with_inner(gated, None);
-    wrapped.fail_next_release.store(true, Ordering::Release);
+    wrapped.fail_next_release.store(true);
 
     let entered = gate.entered.notified();
     tokio::pin!(entered);
     entered.as_mut().enable();
     let build_store: Arc<dyn TaskStore> = wrapped;
     let build = tokio::spawn(async move {
-        TaskExecutionServiceBuilder::new(build_store, registry(), Arc::new(Ids(AtomicU64::new(7_001))))
+        TaskExecutionServiceBuilder::new(build_store, registry(), Arc::new(Ids(Atomic::<u64>::new(7_001))))
             .build()
             .await
     });
@@ -1555,7 +1558,7 @@ async fn test_cancelled_sqlite_build_cleanup_recovers_after_transient_release_fa
             match task::store::SqliteTaskStore::open(&database.0) {
                 Ok(store) => {
                     let store: Arc<dyn TaskStore> = Arc::new(store);
-                    match TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(AtomicU64::new(7_002))))
+                    match TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(Atomic::<u64>::new(7_002))))
                         .build()
                         .await
                     {
@@ -1580,15 +1583,15 @@ async fn test_cancelled_sqlite_build_cleanup_recovers_after_transient_release_fa
 
 impl TaskHandler<Counter> for ParallelismHandler {
     fn run<'a>(&'a self, _value: Counter, _context: TaskContext) -> TaskFuture<'a, task::handler::TaskRunResult> {
-        let active = self.active.fetch_add(1, Ordering::AcqRel) + 1;
-        self.maximum.fetch_max(active, Ordering::AcqRel);
+        let active = self.active.fetch_inc() + 1;
+        self.maximum.fetch_max(active);
         self.started.add_permits(1);
         let release = Arc::clone(&self.release);
         let active = &self.active;
         Box::pin(async move {
             let permit = release.acquire().await.unwrap();
             permit.forget();
-            active.fetch_sub(1, Ordering::AcqRel);
+            active.fetch_dec();
             Ok(TaskRunOutcome::Succeeded(task::model::TaskOutput {
                 summary: Vec::new(),
             }))
@@ -1661,7 +1664,7 @@ async fn wait_for_terminal(service: &task::TaskExecutionService, id: task::model
 }
 
 async fn long_diagnostics_do_not_fault_service(store: Arc<dyn TaskStore>) {
-    let mut builder = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(AtomicU64::new(18001))));
+    let mut builder = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(Atomic::<u64>::new(18001))));
     builder
         .register_handler_with_options::<Counter, _>(
             descriptor(CancellationMode::Cooperative),
@@ -1733,7 +1736,7 @@ async fn test_long_diagnostics_do_not_fault_service_sqlite() {
 #[tokio::test]
 async fn test_decoder_panic_is_task_local() {
     let store = Arc::new(MemoryTaskStore::new(16));
-    let mut builder = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(AtomicU64::new(18101))));
+    let mut builder = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(Atomic::<u64>::new(18101))));
     builder
         .register_handler_with_options::<Counter, _>(
             descriptor(CancellationMode::Cooperative),
@@ -1801,11 +1804,11 @@ fn test_submit_keeps_current_thread_runtime_responsive() {
         release: StdMutex::new(release_rx),
     });
     let (progress_tx, progress_rx) = mpsc::channel();
-    let progressed = Arc::new(AtomicBool::new(false));
+    let progressed = Arc::new(Atomic::<bool>::new(false));
     let observed = Arc::clone(&progressed);
     let driver = std::thread::spawn(move || {
         let ok = progress_rx.recv_timeout(Duration::from_secs(5)).is_ok();
-        observed.store(ok, Ordering::Release);
+        observed.store(ok);
         let _ = release_tx.send(());
     });
 
@@ -1825,7 +1828,7 @@ fn test_submit_keeps_current_thread_runtime_responsive() {
 
     driver.join().expect("external driver");
     assert!(
-        progressed.load(Ordering::Acquire),
+        progressed.load(),
         "runtime did not progress until an external thread released ID generation"
     );
 }
@@ -1833,12 +1836,11 @@ fn test_submit_keeps_current_thread_runtime_responsive() {
 #[tokio::test]
 async fn test_typed_submit_decodes_runs_and_persists_terminal_state() {
     let store = Arc::new(MemoryTaskStore::new(16));
-    let mut builder = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(AtomicU64::new(101)))).capacity(
-        ResourceCapacity {
+    let mut builder = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(Atomic::<u64>::new(101))))
+        .capacity(ResourceCapacity {
             cpu_slots: 1,
             ..ResourceCapacity::default()
-        },
-    );
+        });
     builder
         .register_handler_with_options::<Counter, _>(
             descriptor(CancellationMode::Cooperative),
@@ -1867,7 +1869,7 @@ async fn test_typed_submit_rejection_unfinished_limit_keeps_service_running() {
             .max_unfinished_records(1)
             .unwrap(),
     ));
-    let service = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(AtomicU64::new(2001))))
+    let service = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(Atomic::<u64>::new(2001))))
         .build()
         .await
         .expect("service starts");
@@ -1923,7 +1925,7 @@ async fn test_typed_submit_rejection_payload_budget_keeps_service_running() {
     let store = Arc::new(MemoryTaskStore::with_options(
         task::store::MemoryStoreOptions::new(16).max_payload_bytes(4).unwrap(),
     ));
-    let service = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(AtomicU64::new(2021))))
+    let service = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(Atomic::<u64>::new(2021))))
         .build()
         .await
         .expect("service starts");
@@ -1974,7 +1976,7 @@ async fn test_typed_submit_rejection_payload_budget_keeps_service_running() {
 #[tokio::test]
 async fn test_typed_submit_rejection_idempotency_conflict_keeps_service_running() {
     let store = Arc::new(MemoryTaskStore::new(16));
-    let service = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(AtomicU64::new(2041))))
+    let service = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(Atomic::<u64>::new(2041))))
         .build()
         .await
         .expect("service starts");
@@ -2039,18 +2041,19 @@ async fn test_typed_submit_rejection_duplicate_id_keeps_service_running() {
 async fn test_retryable_handler_error_is_persisted_and_retried_after_deadline() {
     let inner: Arc<dyn TaskStore> = Arc::new(MemoryTaskStore::new(16));
     let store = failing_store_with_inner(inner, None);
-    let mut builder = TaskExecutionServiceBuilder::new(store.clone(), registry(), Arc::new(Ids(AtomicU64::new(1201))))
-        .retry_policy(
-            task::service::RetryPolicy::new(
-                std::time::Duration::from_nanos(1_000_001),
-                std::time::Duration::from_nanos(1_000_001),
-            )
-            .unwrap(),
-        );
+    let mut builder =
+        TaskExecutionServiceBuilder::new(store.clone(), registry(), Arc::new(Ids(Atomic::<u64>::new(1201))))
+            .retry_policy(
+                task::service::RetryPolicy::new(
+                    std::time::Duration::from_nanos(1_000_001),
+                    std::time::Duration::from_nanos(1_000_001),
+                )
+                .unwrap(),
+            );
     builder
         .register_handler_with_options::<Counter, _>(
             descriptor(CancellationMode::Cooperative),
-            Arc::new(RetryOnceHandler(AtomicU64::new(0))),
+            Arc::new(RetryOnceHandler(Atomic::<u64>::new(0))),
             HandlerOptions::new().with_cooperative_cancellation(),
         )
         .unwrap();
@@ -2093,12 +2096,12 @@ async fn test_retryable_handler_error_is_persisted_and_retried_after_deadline() 
 #[tokio::test]
 async fn test_max_attempts_one_persists_retryable_failure_as_terminal() {
     let store = Arc::new(MemoryTaskStore::new(16));
-    let mut builder = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(AtomicU64::new(1211))))
+    let mut builder = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(Atomic::<u64>::new(1211))))
         .max_attempts(std::num::NonZeroU32::new(1).expect("attempt limit is nonzero"));
     builder
         .register_handler_with_options::<Counter, _>(
             descriptor(CancellationMode::Cooperative),
-            Arc::new(RetryOnceHandler(AtomicU64::new(0))),
+            Arc::new(RetryOnceHandler(Atomic::<u64>::new(0))),
             HandlerOptions::new().with_cooperative_cancellation(),
         )
         .unwrap();
@@ -2131,12 +2134,12 @@ async fn test_sqlite_retry_deadline_survives_service_restart() {
     let retry_delay = std::time::Duration::from_secs(3);
     let store: Arc<dyn TaskStore> = Arc::new(task::store::SqliteTaskStore::open(&path).unwrap());
     let mut first_builder =
-        TaskExecutionServiceBuilder::new(Arc::clone(&store), registry(), Arc::new(Ids(AtomicU64::new(1251))))
+        TaskExecutionServiceBuilder::new(Arc::clone(&store), registry(), Arc::new(Ids(Atomic::<u64>::new(1251))))
             .retry_policy(task::service::RetryPolicy::new(retry_delay, retry_delay).unwrap());
     first_builder
         .register_handler_with_options::<Counter, _>(
             descriptor(CancellationMode::Cooperative),
-            Arc::new(RetryOnceHandler(AtomicU64::new(0))),
+            Arc::new(RetryOnceHandler(Atomic::<u64>::new(0))),
             HandlerOptions::new().with_cooperative_cancellation(),
         )
         .unwrap();
@@ -2158,8 +2161,11 @@ async fn test_sqlite_retry_deadline_survives_service_restart() {
     drop(store);
 
     let reopened: Arc<dyn TaskStore> = Arc::new(task::store::SqliteTaskStore::open(&path).unwrap());
-    let mut second_builder =
-        TaskExecutionServiceBuilder::new(Arc::clone(&reopened), registry(), Arc::new(Ids(AtomicU64::new(1252))));
+    let mut second_builder = TaskExecutionServiceBuilder::new(
+        Arc::clone(&reopened),
+        registry(),
+        Arc::new(Ids(Atomic::<u64>::new(1252))),
+    );
     second_builder
         .register_handler_with_options::<Counter, _>(
             descriptor(CancellationMode::Cooperative),
@@ -2199,12 +2205,12 @@ async fn test_sqlite_retry_deadline_survives_service_restart() {
 async fn test_scheduler_never_exceeds_configured_running_limit() {
     let store = Arc::new(MemoryTaskStore::new(32));
     let handler = Arc::new(ParallelismHandler {
-        active: AtomicU64::new(0),
-        maximum: AtomicU64::new(0),
+        active: Atomic::<u64>::new(0),
+        maximum: Atomic::<u64>::new(0),
         started: Arc::new(tokio::sync::Semaphore::new(0)),
         release: Arc::new(tokio::sync::Semaphore::new(0)),
     });
-    let mut builder = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(AtomicU64::new(1401))))
+    let mut builder = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(Atomic::<u64>::new(1401))))
         .max_running_tasks(std::num::NonZeroUsize::new(2).unwrap());
     builder
         .register_handler_with_options::<Counter, _>(
@@ -2225,12 +2231,12 @@ async fn test_scheduler_never_exceeds_configured_running_limit() {
     .await
     .expect("two handlers start");
     tokio::task::yield_now().await;
-    assert_eq!(handler.maximum.load(Ordering::Acquire), 2);
+    assert_eq!(handler.maximum.load(), 2);
     handler.release.add_permits(8);
     for id in accepted {
         assert_eq!(wait_for_terminal(&service, id).await, TaskState::Succeeded);
     }
-    assert_eq!(handler.maximum.load(Ordering::Acquire), 2);
+    assert_eq!(handler.maximum.load(), 2);
     service.shutdown().await.unwrap();
 }
 
@@ -2241,7 +2247,7 @@ async fn test_running_limit_counts_external_cancel_hook() {
     let handler_release = Arc::new(tokio::sync::Semaphore::new(0));
     let hook_started = Arc::new(Notify::new());
     let hook_release = Arc::new(tokio::sync::Semaphore::new(0));
-    let mut builder = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(AtomicU64::new(1402))))
+    let mut builder = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(Atomic::<u64>::new(1402))))
         .max_running_tasks(NonZeroUsize::new(2).expect("limit is nonzero"));
     builder
         .register_handler_with_options::<Counter, _>(
@@ -2317,7 +2323,8 @@ async fn test_running_limit_counts_external_cancel_hook() {
 #[tokio::test]
 async fn test_scheduler_store_failure_is_latched_and_reported_by_shutdown() {
     let store = failing_store();
-    let mut builder = TaskExecutionServiceBuilder::new(store.clone(), registry(), Arc::new(Ids(AtomicU64::new(1501))));
+    let mut builder =
+        TaskExecutionServiceBuilder::new(store.clone(), registry(), Arc::new(Ids(Atomic::<u64>::new(1501))));
     builder
         .register_handler_with_options::<Counter, _>(
             descriptor(CancellationMode::Cooperative),
@@ -2328,7 +2335,7 @@ async fn test_scheduler_store_failure_is_latched_and_reported_by_shutdown() {
         )
         .unwrap();
     let service = builder.build().await.unwrap();
-    store.fail_next_list.store(true, Ordering::Release);
+    store.fail_next_list.store(true);
     wait_for_latched_store_fault(&service).await;
     assert!(matches!(
         service.shutdown().await,
@@ -2342,7 +2349,7 @@ async fn test_typed_service_latches_get_and_start_failures() {
     for (fail_get, expected) in [(true, "injected get failure"), (false, "injected start failure")] {
         let store = failing_store();
         let mut builder =
-            TaskExecutionServiceBuilder::new(store.clone(), registry(), Arc::new(Ids(AtomicU64::new(1551))));
+            TaskExecutionServiceBuilder::new(store.clone(), registry(), Arc::new(Ids(Atomic::<u64>::new(1551))));
         builder
             .register_handler_with_options::<Counter, _>(
                 descriptor(CancellationMode::Cooperative),
@@ -2354,9 +2361,9 @@ async fn test_typed_service_latches_get_and_start_failures() {
             .unwrap();
         let service = builder.build().await.unwrap();
         if fail_get {
-            store.fail_next_get.store(true, Ordering::Release);
+            store.fail_next_get.store(true);
         } else {
-            store.fail_next_start.store(true, Ordering::Release);
+            store.fail_next_start.store(true);
         }
         service.submit(request()).await.unwrap();
         wait_for_latched_store_fault(&service).await;
@@ -2370,7 +2377,8 @@ async fn test_typed_service_latches_get_and_start_failures() {
 #[tokio::test]
 async fn test_typed_service_latches_finalizer_transition_failure() {
     let store = failing_store();
-    let mut builder = TaskExecutionServiceBuilder::new(store.clone(), registry(), Arc::new(Ids(AtomicU64::new(1581))));
+    let mut builder =
+        TaskExecutionServiceBuilder::new(store.clone(), registry(), Arc::new(Ids(Atomic::<u64>::new(1581))));
     builder
         .register_handler_with_options::<Counter, _>(
             descriptor(CancellationMode::Cooperative),
@@ -2381,7 +2389,7 @@ async fn test_typed_service_latches_finalizer_transition_failure() {
         )
         .unwrap();
     let service = builder.build().await.unwrap();
-    store.fail_next_transition.store(true, Ordering::Release);
+    store.fail_next_transition.store(true);
     service.submit(request()).await.unwrap();
     wait_for_latched_store_fault(&service).await;
     assert!(matches!(
@@ -2396,7 +2404,7 @@ async fn assert_finalizer_summary_failure_is_latched(return_none: bool, id_seed:
     let started = Arc::new(tokio::sync::Semaphore::new(0));
     let release = Arc::new(tokio::sync::Semaphore::new(0));
     let mut builder =
-        TaskExecutionServiceBuilder::new(store.clone(), registry(), Arc::new(Ids(AtomicU64::new(id_seed))));
+        TaskExecutionServiceBuilder::new(store.clone(), registry(), Arc::new(Ids(Atomic::<u64>::new(id_seed))));
     builder
         .register_handler_with_options::<Counter, _>(
             descriptor(CancellationMode::Cooperative),
@@ -2415,9 +2423,9 @@ async fn assert_finalizer_summary_failure_is_latched(return_none: bool, id_seed:
         .expect("handler gate remains open")
         .forget();
     if return_none {
-        store.return_none_next_summary.store(true, Ordering::Release);
+        store.return_none_next_summary.store(true);
     } else {
-        store.fail_next_summary.store(true, Ordering::Release);
+        store.fail_next_summary.store(true);
     }
     release.add_permits(1);
     let shutdown = tokio::time::timeout(Duration::from_secs(2), service.shutdown())
@@ -2453,7 +2461,8 @@ async fn test_typed_service_latches_finalizer_conflict_without_revision() {
     let store = failing_store();
     let started = Arc::new(tokio::sync::Semaphore::new(0));
     let release = Arc::new(tokio::sync::Semaphore::new(0));
-    let mut builder = TaskExecutionServiceBuilder::new(store.clone(), registry(), Arc::new(Ids(AtomicU64::new(1584))));
+    let mut builder =
+        TaskExecutionServiceBuilder::new(store.clone(), registry(), Arc::new(Ids(Atomic::<u64>::new(1584))));
     builder
         .register_handler_with_options::<Counter, _>(
             descriptor(CancellationMode::Cooperative),
@@ -2471,7 +2480,7 @@ async fn test_typed_service_latches_finalizer_conflict_without_revision() {
         .expect("handler reaches gate")
         .expect("handler gate remains open")
         .forget();
-    store.conflict_next_transition.store(true, Ordering::Release);
+    store.conflict_next_transition.store(true);
     release.add_permits(1);
     assert!(matches!(
         tokio::time::timeout(Duration::from_secs(2), service.shutdown())
@@ -2493,12 +2502,13 @@ async fn test_typed_service_latches_finalizer_conflict_without_revision() {
 
 async fn finish_retries_after_cancel_revision(inner: Arc<dyn TaskStore>) -> Result<(), String> {
     let gate = Arc::new(TransitionCasGate {
-        armed: AtomicBool::new(true),
+        armed: Atomic::<bool>::new(true),
         reached: Notify::new(),
         release: tokio::sync::Semaphore::new(0),
     });
     let store = failing_store_with_inner(inner, Some(Arc::clone(&gate)));
-    let mut builder = TaskExecutionServiceBuilder::new(store.clone(), registry(), Arc::new(Ids(AtomicU64::new(1582))));
+    let mut builder =
+        TaskExecutionServiceBuilder::new(store.clone(), registry(), Arc::new(Ids(Atomic::<u64>::new(1582))));
     builder
         .register_handler_with_options::<Counter, _>(
             descriptor(CancellationMode::Cooperative),
@@ -2588,13 +2598,13 @@ async fn test_finish_retries_after_cooperative_cancel_revision_sqlite() {
 #[tokio::test]
 async fn test_retryable_finish_observes_latest_cancel_request() {
     let gate = Arc::new(TransitionCasGate {
-        armed: AtomicBool::new(true),
+        armed: Atomic::<bool>::new(true),
         reached: Notify::new(),
         release: tokio::sync::Semaphore::new(0),
     });
     let store = failing_store_with_inner(Arc::new(MemoryTaskStore::new(16)), Some(Arc::clone(&gate)));
-    let calls = Arc::new(AtomicU64::new(0));
-    let mut builder = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(AtomicU64::new(1583))))
+    let calls = Arc::new(Atomic::<u64>::new(0));
+    let mut builder = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(Atomic::<u64>::new(1583))))
         .max_attempts(NonZeroU32::new(3).expect("positive attempt limit"));
     builder
         .register_handler_with_options::<Counter, _>(
@@ -2620,13 +2630,13 @@ async fn test_retryable_finish_observes_latest_cancel_request() {
     assert!(matches!(summary.state, TaskState::Failed { .. }));
     assert_eq!(summary.attempt, 1, "latest cancellation prevents a second attempt");
     assert!(summary.cancel_requested);
-    assert_eq!(calls.load(Ordering::Acquire), 1, "the handler is not retried");
+    assert_eq!(calls.load(), 1, "the handler is not retried");
 }
 
 #[tokio::test]
 async fn test_finish_preserves_external_cancel_hook_failure_diagnostic() {
     let gate = Arc::new(TransitionCasGate {
-        armed: AtomicBool::new(true),
+        armed: Atomic::<bool>::new(true),
         reached: Notify::new(),
         release: tokio::sync::Semaphore::new(0),
     });
@@ -2640,7 +2650,7 @@ async fn test_finish_preserves_external_cancel_hook_failure_diagnostic() {
             })
         })
     });
-    let mut builder = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(AtomicU64::new(1584))));
+    let mut builder = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(Atomic::<u64>::new(1584))));
     builder
         .register_handler_with_options::<Counter, _>(
             descriptor(CancellationMode::ExternalHook),
@@ -2678,13 +2688,13 @@ async fn test_finish_preserves_external_cancel_hook_failure_diagnostic() {
 #[tokio::test]
 async fn test_finish_preserves_competing_terminal_transition() {
     let gate = Arc::new(TransitionCasGate {
-        armed: AtomicBool::new(true),
+        armed: Atomic::<bool>::new(true),
         reached: Notify::new(),
         release: tokio::sync::Semaphore::new(0),
     });
     let inner = Arc::new(MemoryTaskStore::new(16));
     let store = failing_store_with_inner(inner.clone(), Some(Arc::clone(&gate)));
-    let mut builder = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(AtomicU64::new(1585))));
+    let mut builder = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(Atomic::<u64>::new(1585))));
     builder
         .register_handler_with_options::<Counter, _>(
             descriptor(CancellationMode::Cooperative),
@@ -2734,12 +2744,11 @@ async fn test_finish_preserves_competing_terminal_transition() {
 #[tokio::test]
 async fn test_typed_context_exposes_attempt_cancellation_and_persisted_progress() {
     let store = Arc::new(MemoryTaskStore::new(16));
-    let mut builder = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(AtomicU64::new(301)))).capacity(
-        ResourceCapacity {
+    let mut builder = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(Atomic::<u64>::new(301))))
+        .capacity(ResourceCapacity {
             cpu_slots: 1,
             ..ResourceCapacity::default()
-        },
-    );
+        });
     builder
         .register_handler_with_options::<Counter, _>(
             descriptor(CancellationMode::Cooperative),
@@ -2764,12 +2773,11 @@ async fn test_typed_context_exposes_attempt_cancellation_and_persisted_progress(
 #[tokio::test]
 async fn test_typed_running_cancel_is_persisted_then_acknowledged_by_handler() {
     let store = Arc::new(MemoryTaskStore::new(16));
-    let mut builder = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(AtomicU64::new(201)))).capacity(
-        ResourceCapacity {
+    let mut builder = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(Atomic::<u64>::new(201))))
+        .capacity(ResourceCapacity {
             cpu_slots: 1,
             ..ResourceCapacity::default()
-        },
-    );
+        });
     builder
         .register_handler_with_options::<Counter, _>(
             descriptor(CancellationMode::Cooperative),
@@ -2805,7 +2813,7 @@ async fn test_typed_running_cancel_is_persisted_then_acknowledged_by_handler() {
 #[tokio::test]
 async fn test_missing_handler_is_retained_as_blocked_and_can_be_cancelled() {
     let store = Arc::new(MemoryTaskStore::new(16));
-    let service = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(AtomicU64::new(301))))
+    let service = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(Atomic::<u64>::new(301))))
         .build()
         .await
         .unwrap();
@@ -2834,7 +2842,7 @@ async fn test_missing_handler_is_retained_as_blocked_and_can_be_cancelled() {
 #[tokio::test]
 async fn test_blocked_task_can_be_resumed_after_restarting_with_its_handler() {
     let store = Arc::new(MemoryTaskStore::new(16));
-    let first = TaskExecutionServiceBuilder::new(store.clone(), registry(), Arc::new(Ids(AtomicU64::new(1301))))
+    let first = TaskExecutionServiceBuilder::new(store.clone(), registry(), Arc::new(Ids(Atomic::<u64>::new(1301))))
         .build()
         .await
         .unwrap();
@@ -2852,7 +2860,7 @@ async fn test_blocked_task_can_be_resumed_after_restarting_with_its_handler() {
     .unwrap();
     first.shutdown().await.unwrap();
 
-    let mut builder = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(AtomicU64::new(1302))));
+    let mut builder = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(Atomic::<u64>::new(1302))));
     builder
         .register_handler_with_options::<Counter, _>(
             descriptor(CancellationMode::Cooperative),
@@ -2875,7 +2883,7 @@ async fn test_blocked_task_can_be_resumed_after_restarting_with_its_handler() {
 #[tokio::test]
 async fn test_typed_service_query_filters_and_get_handles_missing_task() {
     let store = Arc::new(MemoryTaskStore::new(16));
-    let service = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(AtomicU64::new(1311))))
+    let service = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(Atomic::<u64>::new(1311))))
         .build()
         .await
         .expect("service starts");
@@ -2912,12 +2920,12 @@ async fn test_typed_service_query_filters_and_get_handles_missing_task() {
 #[tokio::test]
 async fn test_typed_service_get_query_and_cancel_map_store_failures() {
     let store = failing_store();
-    let service = TaskExecutionServiceBuilder::new(store.clone(), registry(), Arc::new(Ids(AtomicU64::new(1331))))
+    let service = TaskExecutionServiceBuilder::new(store.clone(), registry(), Arc::new(Ids(Atomic::<u64>::new(1331))))
         .build()
         .await
         .expect("service starts");
 
-    store.fail_next_summary.store(true, Ordering::Release);
+    store.fail_next_summary.store(true);
     assert!(matches!(
         service.get_summary(TaskId::from_id(id::Id::new(9998))).await,
         Err(task::service::TaskServiceError::Store(
@@ -2929,7 +2937,7 @@ async fn test_typed_service_get_query_and_cancel_map_store_failures() {
         None
     );
 
-    store.fail_next_summary.store(true, Ordering::Release);
+    store.fail_next_summary.store(true);
     assert!(matches!(
         service.request_cancel(TaskId::from_id(id::Id::new(9997))).await,
         Err(task::service::TaskServiceError::Store(
@@ -2937,7 +2945,7 @@ async fn test_typed_service_get_query_and_cancel_map_store_failures() {
         )) if message == "injected summary failure"
     ));
 
-    store.fail_next_state_checkpoint.store(true, Ordering::Release);
+    store.fail_next_state_checkpoint.store(true);
     assert!(matches!(
         service
             .get_state_checkpoint(TaskId::from_id(id::Id::new(9996)))
@@ -2947,7 +2955,7 @@ async fn test_typed_service_get_query_and_cancel_map_store_failures() {
         )) if message == "injected state checkpoint failure"
     ));
 
-    store.fail_next_query.store(true, Ordering::Release);
+    store.fail_next_query.store(true);
     assert!(matches!(
         service.query(TaskQuery::default()).await,
         Err(task::service::TaskServiceError::Store(
@@ -2965,12 +2973,12 @@ async fn test_typed_service_get_query_and_cancel_map_store_failures() {
 #[tokio::test]
 async fn test_typed_service_cancel_summary_none_maps_to_not_found_without_payload_read() {
     let store = failing_store();
-    let service = TaskExecutionServiceBuilder::new(store.clone(), registry(), Arc::new(Ids(AtomicU64::new(1332))))
+    let service = TaskExecutionServiceBuilder::new(store.clone(), registry(), Arc::new(Ids(Atomic::<u64>::new(1332))))
         .build()
         .await
         .expect("service starts");
     let id = TaskId::from_id(id::Id::new(9995));
-    store.return_none_next_summary.store(true, Ordering::Release);
+    store.return_none_next_summary.store(true);
     assert!(matches!(
         service.request_cancel(id).await,
         Err(task::service::TaskServiceError::Store(
@@ -2986,7 +2994,7 @@ async fn test_typed_service_cancel_summary_none_maps_to_not_found_without_payloa
 #[tokio::test]
 async fn test_resume_blocked_rejects_stale_revision_and_terminal_task() {
     let store = Arc::new(MemoryTaskStore::new(16));
-    let service = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(AtomicU64::new(1321))))
+    let service = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(Atomic::<u64>::new(1321))))
         .build()
         .await
         .expect("service starts");
@@ -3105,7 +3113,7 @@ async fn test_cancelled_submit_acceptance_still_dispatches() {
         scanned: Notify::new(),
         accepted: Notify::new(),
         release: Arc::new(tokio::sync::Semaphore::new(0)),
-        armed: AtomicBool::new(true),
+        armed: Atomic::<bool>::new(true),
         pause_before_commit: false,
         panic_after_release: false,
         panic_inner_constructor_after_release: false,
@@ -3113,7 +3121,7 @@ async fn test_cancelled_submit_acceptance_still_dispatches() {
     let _release_gate_on_failure = SubmissionGateRelease(Arc::clone(&gate.release));
     let wrapped = Arc::new(BuildGateStore::for_submission(Arc::clone(&inner), Arc::clone(&gate)));
     let store: Arc<dyn TaskStore> = wrapped;
-    let mut builder = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(AtomicU64::new(91001))));
+    let mut builder = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(Atomic::<u64>::new(91001))));
     builder
         .register_handler_with_options::<Counter, _>(
             descriptor(CancellationMode::Cooperative),
@@ -3180,7 +3188,7 @@ async fn test_cancelled_submit_before_sqlite_commit_still_dispatches() {
         scanned: Notify::new(),
         accepted: Notify::new(),
         release: Arc::new(tokio::sync::Semaphore::new(0)),
-        armed: AtomicBool::new(true),
+        armed: Atomic::<bool>::new(true),
         pause_before_commit: true,
         panic_after_release: false,
         panic_inner_constructor_after_release: false,
@@ -3188,7 +3196,7 @@ async fn test_cancelled_submit_before_sqlite_commit_still_dispatches() {
     let _release_gate_on_failure = SubmissionGateRelease(Arc::clone(&gate.release));
     let wrapped = Arc::new(BuildGateStore::for_submission(Arc::clone(&inner), Arc::clone(&gate)));
     let store: Arc<dyn TaskStore> = wrapped;
-    let mut builder = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(AtomicU64::new(91501))));
+    let mut builder = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(Atomic::<u64>::new(91501))));
     builder
         .register_handler_with_options::<Counter, _>(
             descriptor(CancellationMode::Cooperative),
@@ -3227,7 +3235,7 @@ async fn test_cancelled_submit_keeps_shutdown_waiting_for_acceptance_owner() {
         scanned: Notify::new(),
         accepted: Notify::new(),
         release: Arc::new(tokio::sync::Semaphore::new(0)),
-        armed: AtomicBool::new(true),
+        armed: Atomic::<bool>::new(true),
         pause_before_commit: false,
         panic_after_release: false,
         panic_inner_constructor_after_release: false,
@@ -3235,7 +3243,7 @@ async fn test_cancelled_submit_keeps_shutdown_waiting_for_acceptance_owner() {
     let _release_gate_on_failure = SubmissionGateRelease(Arc::clone(&gate.release));
     let wrapped = Arc::new(BuildGateStore::for_submission(Arc::clone(&inner), Arc::clone(&gate)));
     let store: Arc<dyn TaskStore> = wrapped;
-    let service = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(AtomicU64::new(92001))))
+    let service = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(Atomic::<u64>::new(92001))))
         .build()
         .await
         .expect("service starts");
@@ -3276,7 +3284,7 @@ async fn test_cancelled_submit_wakes_durable_outbox_publisher() {
         scanned: Notify::new(),
         accepted: Notify::new(),
         release: Arc::new(tokio::sync::Semaphore::new(0)),
-        armed: AtomicBool::new(true),
+        armed: Atomic::<bool>::new(true),
         pause_before_commit: false,
         panic_after_release: false,
         panic_inner_constructor_after_release: false,
@@ -3286,7 +3294,7 @@ async fn test_cancelled_submit_wakes_durable_outbox_publisher() {
     let store: Arc<dyn TaskStore> = wrapped;
     let (bus, spi) = submission_event_bus();
     let mut builder =
-        TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(AtomicU64::new(94001)))).event_bus(bus);
+        TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(Atomic::<u64>::new(94001)))).event_bus(bus);
     builder
         .register_handler_with_options::<Counter, _>(
             descriptor(CancellationMode::Cooperative),
@@ -3332,7 +3340,7 @@ async fn test_submit_operational_accept_failure_latches_service_fault() {
     let inner: Arc<dyn TaskStore> = Arc::new(SqliteTaskStore::open(&database.0).expect("SQLite store opens"));
     let wrapped = Arc::new(BuildGateStore::failing_accept(Arc::clone(&inner)));
     let store: Arc<dyn TaskStore> = wrapped;
-    let service = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(AtomicU64::new(93001))))
+    let service = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(Atomic::<u64>::new(93001))))
         .build()
         .await
         .expect("service starts");
@@ -3355,7 +3363,7 @@ async fn test_accept_constructor_panic_reaches_live_submit_waiter_and_latches_fa
     let inner: Arc<dyn TaskStore> = Arc::new(SqliteTaskStore::open(&database.0).expect("SQLite store opens"));
     let wrapped = Arc::new(BuildGateStore::panicking_accept_constructor(Arc::clone(&inner)));
     let store: Arc<dyn TaskStore> = wrapped;
-    let service = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(AtomicU64::new(93401))))
+    let service = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(Atomic::<u64>::new(93401))))
         .build()
         .await
         .expect("service starts");
@@ -3389,7 +3397,7 @@ async fn test_accept_constructor_panic_after_submit_abort_still_latches_fault() 
         scanned: Notify::new(),
         accepted: Notify::new(),
         release: Arc::new(tokio::sync::Semaphore::new(0)),
-        armed: AtomicBool::new(true),
+        armed: Atomic::<bool>::new(true),
         pause_before_commit: false,
         panic_after_release: false,
         panic_inner_constructor_after_release: true,
@@ -3397,7 +3405,7 @@ async fn test_accept_constructor_panic_after_submit_abort_still_latches_fault() 
     let _release_gate_on_failure = SubmissionGateRelease(Arc::clone(&gate.release));
     let wrapped = Arc::new(BuildGateStore::for_submission(Arc::clone(&inner), Arc::clone(&gate)));
     let store: Arc<dyn TaskStore> = wrapped;
-    let service = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(AtomicU64::new(93402))))
+    let service = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(Atomic::<u64>::new(93402))))
         .build()
         .await
         .expect("service starts");
@@ -3426,7 +3434,7 @@ async fn test_accept_future_panic_reaches_live_submit_waiter_and_latches_fault()
         scanned: Notify::new(),
         accepted: Notify::new(),
         release: Arc::new(tokio::sync::Semaphore::new(0)),
-        armed: AtomicBool::new(true),
+        armed: Atomic::<bool>::new(true),
         pause_before_commit: true,
         panic_after_release: true,
         panic_inner_constructor_after_release: false,
@@ -3434,7 +3442,7 @@ async fn test_accept_future_panic_reaches_live_submit_waiter_and_latches_fault()
     let _release_gate_on_failure = SubmissionGateRelease(Arc::clone(&gate.release));
     let wrapped = Arc::new(BuildGateStore::for_submission(Arc::clone(&inner), Arc::clone(&gate)));
     let store: Arc<dyn TaskStore> = wrapped;
-    let service = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(AtomicU64::new(93501))))
+    let service = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(Atomic::<u64>::new(93501))))
         .build()
         .await
         .expect("service starts");
@@ -3462,7 +3470,7 @@ async fn test_accept_future_panic_after_submit_abort_still_latches_fault() {
         scanned: Notify::new(),
         accepted: Notify::new(),
         release: Arc::new(tokio::sync::Semaphore::new(0)),
-        armed: AtomicBool::new(true),
+        armed: Atomic::<bool>::new(true),
         pause_before_commit: true,
         panic_after_release: true,
         panic_inner_constructor_after_release: false,
@@ -3470,7 +3478,7 @@ async fn test_accept_future_panic_after_submit_abort_still_latches_fault() {
     let _release_gate_on_failure = SubmissionGateRelease(Arc::clone(&gate.release));
     let wrapped = Arc::new(BuildGateStore::for_submission(Arc::clone(&inner), Arc::clone(&gate)));
     let store: Arc<dyn TaskStore> = wrapped;
-    let service = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(AtomicU64::new(93601))))
+    let service = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(Atomic::<u64>::new(93601))))
         .build()
         .await
         .expect("service starts");
@@ -3545,7 +3553,7 @@ async fn test_shutdown_waits_for_uncancelled_submission() {
 #[tokio::test]
 async fn test_unsupported_schema_is_retained_as_blocked() {
     let store = Arc::new(MemoryTaskStore::new(16));
-    let mut builder = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(AtomicU64::new(401))));
+    let mut builder = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(Atomic::<u64>::new(401))));
     builder
         .register_handler_with_options::<Counter, _>(
             descriptor(CancellationMode::Cooperative),
@@ -3578,12 +3586,11 @@ async fn wait_for_terminal_or_blocked(service: &task::TaskExecutionService, id: 
 #[tokio::test]
 async fn test_queued_typed_task_can_be_cancelled_before_resource_admission() {
     let store = Arc::new(MemoryTaskStore::new(16));
-    let mut builder = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(AtomicU64::new(501)))).capacity(
-        ResourceCapacity {
+    let mut builder = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(Atomic::<u64>::new(501))))
+        .capacity(ResourceCapacity {
             cpu_slots: 1,
             ..ResourceCapacity::default()
-        },
-    );
+        });
     builder
         .register_handler_with_options::<Counter, _>(
             descriptor(CancellationMode::Cooperative),
@@ -3620,7 +3627,7 @@ async fn test_typed_service_cancel_missing_task_returns_not_found() {
     let service = TaskExecutionServiceBuilder::new(
         Arc::new(MemoryTaskStore::new(16)),
         registry(),
-        Arc::new(Ids(AtomicU64::new(1331))),
+        Arc::new(Ids(Atomic::<u64>::new(1331))),
     )
     .build()
     .await
@@ -3640,7 +3647,7 @@ async fn test_typed_service_resume_missing_task_returns_not_found() {
     let service = TaskExecutionServiceBuilder::new(
         Arc::new(MemoryTaskStore::new(16)),
         registry(),
-        Arc::new(Ids(AtomicU64::new(1341))),
+        Arc::new(Ids(Atomic::<u64>::new(1341))),
     )
     .build()
     .await
@@ -3683,11 +3690,14 @@ async fn test_typed_service_resume_missing_task_returns_not_found() {
 async fn test_typed_submit_missing_codec_does_not_write_task_or_consume_id() {
     const FIRST_ID: u64 = 1351;
     let store: Arc<dyn TaskStore> = Arc::new(MemoryTaskStore::new(16));
-    let service =
-        TaskExecutionServiceBuilder::new(Arc::clone(&store), registry(), Arc::new(Ids(AtomicU64::new(FIRST_ID))))
-            .build()
-            .await
-            .expect("service starts");
+    let service = TaskExecutionServiceBuilder::new(
+        Arc::clone(&store),
+        registry(),
+        Arc::new(Ids(Atomic::<u64>::new(FIRST_ID))),
+    )
+    .build()
+    .await
+    .expect("service starts");
 
     let mut unsupported = request();
     unsupported.payload.codec_id = ValueCodecId::new("qubit_task.typed_service.missing");
@@ -3713,7 +3723,7 @@ async fn test_typed_submit_missing_codec_does_not_write_task_or_consume_id() {
 #[tokio::test]
 async fn test_running_handler_without_cancel_support_reports_unsupported() {
     let store = Arc::new(MemoryTaskStore::new(16));
-    let mut builder = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(AtomicU64::new(601))));
+    let mut builder = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(Atomic::<u64>::new(601))));
     builder
         .register_handler_with_options::<Counter, _>(
             descriptor(CancellationMode::Unsupported),
@@ -3743,7 +3753,7 @@ async fn test_running_handler_without_cancel_support_reports_unsupported() {
 #[tokio::test]
 async fn test_repeated_idempotency_key_returns_the_existing_typed_task() {
     let store = Arc::new(MemoryTaskStore::new(16));
-    let mut builder = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(AtomicU64::new(801))));
+    let mut builder = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(Atomic::<u64>::new(801))));
     builder
         .register_handler_with_options::<Counter, _>(
             descriptor(CancellationMode::Cooperative),
@@ -3788,7 +3798,7 @@ async fn test_recovery_blocks_unsupported_schema_and_missing_codec() {
             .await
             .unwrap();
     }
-    let mut builder = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(AtomicU64::new(903))));
+    let mut builder = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(Atomic::<u64>::new(903))));
     builder
         .register_handler_with_options::<Counter, _>(
             descriptor(CancellationMode::Cooperative),
@@ -3819,13 +3829,14 @@ async fn test_external_cancel_retries_failed_hook() {
     }
     let inner: Arc<dyn TaskStore> = Arc::new(MemoryTaskStore::new(16));
     let store = failing_store_with_inner(inner, None);
-    let mut builder = TaskExecutionServiceBuilder::new(store.clone(), registry(), Arc::new(Ids(AtomicU64::new(701))));
-    let hook_calls = Arc::new(AtomicU64::new(0));
+    let mut builder =
+        TaskExecutionServiceBuilder::new(store.clone(), registry(), Arc::new(Ids(Atomic::<u64>::new(701))));
+    let hook_calls = Arc::new(Atomic::<u64>::new(0));
     let hook_call_counter = Arc::clone(&hook_calls);
     let hook_finished = Arc::new(tokio::sync::Notify::new());
     let hook_signal = Arc::clone(&hook_finished);
     let hook: task::ExternalCancellationHook = Arc::new(move |_| {
-        let call = hook_call_counter.fetch_add(1, Ordering::Relaxed);
+        let call = hook_call_counter.relaxed().fetch_inc();
         let hook_signal = Arc::clone(&hook_signal);
         Box::pin(async move {
             if call == 0 {
@@ -3862,8 +3873,8 @@ async fn test_external_cancel_retries_failed_hook() {
         }
         tokio::time::sleep(std::time::Duration::from_millis(2)).await;
     }
-    store.conflict_next_transition.store(true, Ordering::Release);
-    store.advance_revision_on_conflict.store(true, Ordering::Release);
+    store.conflict_next_transition.store(true);
+    store.advance_revision_on_conflict.store(true);
     let first_cancel = service.request_cancel(accepted.summary.id).await;
     assert!(
         matches!(
@@ -3880,7 +3891,7 @@ async fn test_external_cancel_retries_failed_hook() {
         service.request_cancel(accepted.summary.id).await.unwrap(),
         CancelOutcome::CancellationRequested
     );
-    assert_eq!(hook_calls.load(Ordering::Relaxed), 2);
+    assert_eq!(hook_calls.load_relaxed(), 2);
     assert_eq!(
         wait_for_terminal(&service, accepted.summary.id).await,
         TaskState::Cancelled
@@ -3889,7 +3900,7 @@ async fn test_external_cancel_retries_failed_hook() {
         service.request_cancel(accepted.summary.id).await.unwrap(),
         CancelOutcome::AlreadyTerminal
     );
-    assert_eq!(hook_calls.load(Ordering::Relaxed), 2);
+    assert_eq!(hook_calls.load_relaxed(), 2);
     service.shutdown().await.unwrap();
     let reads = store
         .read_counts
@@ -3920,11 +3931,11 @@ async fn test_external_cancel_cas_stages_fail_when_revision_does_not_advance() {
         let inner: Arc<dyn TaskStore> = Arc::new(MemoryTaskStore::new(32));
         let store = failing_store_with_inner(inner, None);
         let handler_finish = Arc::new(Notify::new());
-        let hook_calls = Arc::new(AtomicU64::new(0));
+        let hook_calls = Arc::new(Atomic::<u64>::new(0));
         let hook_store = Arc::clone(&store);
         let hook_call_count = Arc::clone(&hook_calls);
         let hook: task::ExternalCancellationHook = Arc::new(move |attempt| {
-            hook_call_count.fetch_add(1, Ordering::Relaxed);
+            hook_call_count.relaxed().fetch_inc();
             let store = Arc::clone(&hook_store);
             Box::pin(async move {
                 if stage_index == 1 {
@@ -3949,10 +3960,10 @@ async fn test_external_cancel_cas_stages_fail_when_revision_does_not_advance() {
                         })
                         .await
                         .expect("concurrent diagnostic advances the revision");
-                    store.conflict_next_transition.store(true, Ordering::Release);
+                    store.conflict_next_transition.store(true);
                     Ok(())
                 } else if stage_index == 2 {
-                    store.conflict_next_transition.store(true, Ordering::Release);
+                    store.conflict_next_transition.store(true);
                     Err(TaskRunError {
                         category: "remote".into(),
                         message: "hook failed".into(),
@@ -3966,7 +3977,7 @@ async fn test_external_cancel_cas_stages_fail_when_revision_does_not_advance() {
         let mut builder = TaskExecutionServiceBuilder::new(
             store.clone(),
             registry(),
-            Arc::new(Ids(AtomicU64::new(8_200 + stage_index as u64))),
+            Arc::new(Ids(Atomic::<u64>::new(8_200 + stage_index as u64))),
         );
         builder
             .register_handler_with_options::<Counter, _>(
@@ -3996,7 +4007,7 @@ async fn test_external_cancel_cas_stages_fail_when_revision_does_not_advance() {
         .expect("handler starts before the external cancellation test");
 
         if stage_index == 0 {
-            store.conflict_next_transition.store(true, Ordering::Release);
+            store.conflict_next_transition.store(true);
         }
         let results = vec![service.request_cancel(accepted.summary.id).await];
         for result in &results {
@@ -4011,7 +4022,7 @@ async fn test_external_cancel_cas_stages_fail_when_revision_does_not_advance() {
         }
         assert_eq!(results.len(), 1);
         assert_eq!(
-            hook_calls.load(Ordering::Relaxed),
+            hook_calls.load_relaxed(),
             u64::from(stage_index != 0),
             "the hook only runs after cancellation intent is persisted"
         );
@@ -4049,12 +4060,12 @@ async fn run_long_cancel_hook_failure_case(
     failure: LongHookFailure,
     sqlite_path: Option<std::path::PathBuf>,
 ) {
-    let hook_calls = Arc::new(AtomicU64::new(0));
+    let hook_calls = Arc::new(Atomic::<u64>::new(0));
     let calls = Arc::clone(&hook_calls);
     let handler_finished = Arc::new(tokio::sync::Notify::new());
     let hook_finished = Arc::clone(&handler_finished);
     let hook: task::ExternalCancellationHook = Arc::new(move |_| {
-        let call = calls.fetch_add(1, Ordering::Relaxed);
+        let call = calls.relaxed().fetch_inc();
         if call == 0 && matches!(failure, LongHookFailure::Panic) {
             panic!("{}", "界🙂".repeat(2_000));
         }
@@ -4078,7 +4089,7 @@ async fn run_long_cancel_hook_failure_case(
             }
         })
     });
-    let mut builder = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(AtomicU64::new(id_seed))));
+    let mut builder = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(Atomic::<u64>::new(id_seed))));
     builder
         .register_handler_with_options::<Counter, _>(
             descriptor(CancellationMode::ExternalHook),
@@ -4281,7 +4292,7 @@ async fn test_recovery_normalizes_historical_long_cancel_error() {
     drop(connection);
 
     let reopened = Arc::new(SqliteTaskStore::open(&path).expect("historical database reopens"));
-    let mut builder = TaskExecutionServiceBuilder::new(reopened, registry(), Arc::new(Ids(AtomicU64::new(7091))));
+    let mut builder = TaskExecutionServiceBuilder::new(reopened, registry(), Arc::new(Ids(Atomic::<u64>::new(7091))));
     builder
         .register_handler_with_options::<Counter, _>(
             descriptor(CancellationMode::Cooperative),
@@ -4343,12 +4354,12 @@ async fn test_external_cancel_terminal_race_preserves_terminal_state() {
     let hook_started = Arc::new(tokio::sync::Notify::new());
     let hook_release = Arc::new(tokio::sync::Notify::new());
     let handler_release = Arc::new(tokio::sync::Notify::new());
-    let calls = Arc::new(AtomicU64::new(0));
+    let calls = Arc::new(Atomic::<u64>::new(0));
     let started = Arc::clone(&hook_started);
     let release = Arc::clone(&hook_release);
     let count = Arc::clone(&calls);
     let hook: task::ExternalCancellationHook = Arc::new(move |_| {
-        count.fetch_add(1, Ordering::Relaxed);
+        count.relaxed().fetch_inc();
         let started = Arc::clone(&started);
         let release = Arc::clone(&release);
         Box::pin(async move {
@@ -4361,7 +4372,8 @@ async fn test_external_cancel_terminal_race_preserves_terminal_state() {
             })
         })
     });
-    let mut builder = TaskExecutionServiceBuilder::new(store.clone(), registry(), Arc::new(Ids(AtomicU64::new(704))));
+    let mut builder =
+        TaskExecutionServiceBuilder::new(store.clone(), registry(), Arc::new(Ids(Atomic::<u64>::new(704))));
     builder
         .register_handler_with_options::<Counter, _>(
             descriptor(CancellationMode::ExternalHook),
@@ -4401,7 +4413,7 @@ async fn test_external_cancel_terminal_race_preserves_terminal_state() {
         service.request_cancel(accepted.summary.id).await.unwrap(),
         CancelOutcome::AlreadyTerminal
     );
-    assert_eq!(calls.load(Ordering::Relaxed), 1);
+    assert_eq!(calls.load_relaxed(), 1);
     service.shutdown().await.unwrap();
     let reads = store
         .read_counts
@@ -4429,14 +4441,14 @@ async fn test_external_cancel_concurrent_callers_share_hook() {
     let store = Arc::new(MemoryTaskStore::new(16));
     let hook_started = Arc::new(tokio::sync::Notify::new());
     let hook_release = Arc::new(tokio::sync::Notify::new());
-    let calls = Arc::new(AtomicU64::new(0));
+    let calls = Arc::new(Atomic::<u64>::new(0));
     let hook_finished = Arc::new(tokio::sync::Notify::new());
     let started = Arc::clone(&hook_started);
     let release = Arc::clone(&hook_release);
     let call_count = Arc::clone(&calls);
     let finished = Arc::clone(&hook_finished);
     let hook: task::ExternalCancellationHook = Arc::new(move |_| {
-        call_count.fetch_add(1, Ordering::Relaxed);
+        call_count.relaxed().fetch_inc();
         let started = Arc::clone(&started);
         let release = Arc::clone(&release);
         let finished = Arc::clone(&finished);
@@ -4447,7 +4459,7 @@ async fn test_external_cancel_concurrent_callers_share_hook() {
             Ok(())
         })
     });
-    let mut builder = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(AtomicU64::new(702))));
+    let mut builder = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(Atomic::<u64>::new(702))));
     builder
         .register_handler_with_options::<Counter, _>(
             descriptor(CancellationMode::ExternalHook),
@@ -4476,11 +4488,11 @@ async fn test_external_cancel_concurrent_callers_share_hook() {
     let second_service = service.clone();
     let second = tokio::spawn(async move { second_service.request_cancel(accepted.summary.id).await });
     tokio::task::yield_now().await;
-    assert_eq!(calls.load(Ordering::Relaxed), 1);
+    assert_eq!(calls.load_relaxed(), 1);
     hook_release.notify_one();
     assert_eq!(first.await.unwrap().unwrap(), CancelOutcome::CancellationRequested);
     assert_eq!(second.await.unwrap().unwrap(), CancelOutcome::CancellationRequested);
-    assert_eq!(calls.load(Ordering::Relaxed), 1);
+    assert_eq!(calls.load_relaxed(), 1);
     service.shutdown().await.unwrap();
 }
 
@@ -4514,7 +4526,7 @@ async fn test_external_cancel_aborted_waiter_does_not_abort_hook() {
             Ok(())
         })
     });
-    let mut builder = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(AtomicU64::new(703))));
+    let mut builder = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(Atomic::<u64>::new(703))));
     builder
         .register_handler_with_options::<Counter, _>(
             descriptor(CancellationMode::ExternalHook),
@@ -4554,9 +4566,9 @@ async fn test_external_cancel_aborted_waiter_does_not_abort_hook() {
 #[tokio::test]
 async fn test_external_cancel_hook_panics_are_reported_and_retryable() {
     let store = Arc::new(MemoryTaskStore::new(16));
-    let calls = Arc::new(AtomicU64::new(0));
+    let calls = Arc::new(Atomic::<u64>::new(0));
     let hook_calls = Arc::clone(&calls);
-    let hook: task::ExternalCancellationHook = Arc::new(move |_| match hook_calls.fetch_add(1, Ordering::Relaxed) {
+    let hook: task::ExternalCancellationHook = Arc::new(move |_| match hook_calls.relaxed().fetch_inc() {
         0 => panic!("{}", "界🙂".repeat(2_000)),
         1 => Box::pin(async {
             panic!("hook future failed");
@@ -4565,7 +4577,7 @@ async fn test_external_cancel_hook_panics_are_reported_and_retryable() {
         }),
         _ => Box::pin(async { Ok(()) }),
     });
-    let mut builder = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(AtomicU64::new(705))));
+    let mut builder = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(Atomic::<u64>::new(705))));
     builder
         .register_handler_with_options::<Counter, _>(
             descriptor(CancellationMode::ExternalHook),
@@ -4628,13 +4640,13 @@ async fn test_external_cancel_hook_panics_are_reported_and_retryable() {
         service.request_cancel(accepted.summary.id).await.unwrap(),
         CancelOutcome::CancellationRequested
     );
-    assert_eq!(calls.load(Ordering::Relaxed), 3);
+    assert_eq!(calls.load_relaxed(), 3);
 }
 
 #[tokio::test]
 async fn test_shutdown_rejects_new_work_and_waits_for_running_attempts() {
     let store = Arc::new(MemoryTaskStore::new(16));
-    let mut builder = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(AtomicU64::new(751))));
+    let mut builder = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(Atomic::<u64>::new(751))));
     builder
         .register_handler_with_options::<Counter, _>(
             descriptor(CancellationMode::Cooperative),
@@ -4678,7 +4690,7 @@ async fn assert_dropping_last_service_handle_drains_and_releases_owner(store: Ar
     let started = Arc::new(tokio::sync::Semaphore::new(0));
     let release = Arc::new(tokio::sync::Semaphore::new(0));
     let mut builder =
-        TaskExecutionServiceBuilder::new(Arc::clone(&store), registry(), Arc::new(Ids(AtomicU64::new(801))));
+        TaskExecutionServiceBuilder::new(Arc::clone(&store), registry(), Arc::new(Ids(Atomic::<u64>::new(801))));
     builder
         .register_handler_with_options::<Counter, _>(
             descriptor(CancellationMode::Cooperative),
@@ -4699,7 +4711,7 @@ async fn assert_dropping_last_service_handle_drains_and_releases_owner(store: Ar
     drop(service);
 
     let build_next =
-        || TaskExecutionServiceBuilder::new(Arc::clone(&store), registry(), Arc::new(Ids(AtomicU64::new(802))));
+        || TaskExecutionServiceBuilder::new(Arc::clone(&store), registry(), Arc::new(Ids(Atomic::<u64>::new(802))));
     assert!(matches!(
         build_next().build().await,
         Err(task::service::TaskServiceError::Store(
@@ -4753,7 +4765,8 @@ async fn test_dropping_last_service_handle_drains_and_releases_owner_sqlite() {
 #[tokio::test]
 async fn test_dropping_one_of_multiple_service_handles_keeps_owner() {
     let store: Arc<dyn TaskStore> = Arc::new(MemoryTaskStore::new(16));
-    let build = || TaskExecutionServiceBuilder::new(Arc::clone(&store), registry(), Arc::new(Ids(AtomicU64::new(811))));
+    let build =
+        || TaskExecutionServiceBuilder::new(Arc::clone(&store), registry(), Arc::new(Ids(Atomic::<u64>::new(811))));
     let first = build().build().await.expect("first service acquires owner");
     let remaining = first.clone();
     drop(first);
@@ -4775,7 +4788,7 @@ async fn test_dropping_one_of_multiple_service_handles_keeps_owner() {
 #[tokio::test]
 async fn test_concurrent_shutdown_calls_share_result() {
     let store: Arc<dyn TaskStore> = Arc::new(MemoryTaskStore::new(16));
-    let service = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(AtomicU64::new(821))))
+    let service = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(Atomic::<u64>::new(821))))
         .build()
         .await
         .expect("service builds");
@@ -4790,7 +4803,7 @@ async fn test_aborted_shutdown_waiter_does_not_cancel_owner_release() {
     let started = Arc::new(tokio::sync::Semaphore::new(0));
     let release = Arc::new(tokio::sync::Semaphore::new(0));
     let mut builder =
-        TaskExecutionServiceBuilder::new(Arc::clone(&store), registry(), Arc::new(Ids(AtomicU64::new(831))));
+        TaskExecutionServiceBuilder::new(Arc::clone(&store), registry(), Arc::new(Ids(Atomic::<u64>::new(831))));
     builder
         .register_handler_with_options::<Counter, _>(
             descriptor(CancellationMode::Cooperative),
@@ -4830,9 +4843,13 @@ async fn test_aborted_shutdown_waiter_does_not_cancel_owner_release() {
 
     tokio::time::timeout(std::time::Duration::from_secs(2), async {
         loop {
-            match TaskExecutionServiceBuilder::new(Arc::clone(&store), registry(), Arc::new(Ids(AtomicU64::new(832))))
-                .build()
-                .await
+            match TaskExecutionServiceBuilder::new(
+                Arc::clone(&store),
+                registry(),
+                Arc::new(Ids(Atomic::<u64>::new(832))),
+            )
+            .build()
+            .await
             {
                 Ok(next) => {
                     next.shutdown().await.expect("next service shuts down");
@@ -4856,11 +4873,11 @@ async fn test_aborted_shutdown_waiter_does_not_cancel_owner_release() {
 #[tokio::test]
 async fn test_concurrent_shutdown_calls_share_store_fault() {
     let store = failing_store();
-    let service = TaskExecutionServiceBuilder::new(store.clone(), registry(), Arc::new(Ids(AtomicU64::new(841))))
+    let service = TaskExecutionServiceBuilder::new(store.clone(), registry(), Arc::new(Ids(Atomic::<u64>::new(841))))
         .build()
         .await
         .expect("service builds");
-    store.fail_next_list.store(true, Ordering::Release);
+    store.fail_next_list.store(true);
     service.submit(request()).await.expect("task is accepted");
     wait_for_latched_store_fault(&service).await;
     let (first, second) = tokio::join!(service.shutdown(), service.shutdown());
@@ -4878,11 +4895,11 @@ async fn test_concurrent_shutdown_calls_share_store_fault() {
 #[tokio::test]
 async fn test_panicking_owner_release_completes_shutdown_and_retries_on_cleanup_worker() {
     let store = failing_store();
-    let service = TaskExecutionServiceBuilder::new(store.clone(), registry(), Arc::new(Ids(AtomicU64::new(851))))
+    let service = TaskExecutionServiceBuilder::new(store.clone(), registry(), Arc::new(Ids(Atomic::<u64>::new(851))))
         .build()
         .await
         .expect("first service builds");
-    store.panic_next_release.store(true, Ordering::Release);
+    store.panic_next_release.store(true);
 
     let shutdown = tokio::time::timeout(std::time::Duration::from_secs(2), service.shutdown())
         .await
@@ -4894,7 +4911,7 @@ async fn test_panicking_owner_release_completes_shutdown_and_retries_on_cleanup_
     ));
     tokio::time::timeout(std::time::Duration::from_secs(2), async {
         loop {
-            match TaskExecutionServiceBuilder::new(store.clone(), registry(), Arc::new(Ids(AtomicU64::new(852))))
+            match TaskExecutionServiceBuilder::new(store.clone(), registry(), Arc::new(Ids(Atomic::<u64>::new(852))))
                 .build()
                 .await
             {
@@ -4916,11 +4933,11 @@ async fn test_panicking_owner_release_completes_shutdown_and_retries_on_cleanup_
 #[tokio::test]
 async fn test_subsequent_shutdown_retries_transient_owner_release_failure() {
     let store = failing_store();
-    let service = TaskExecutionServiceBuilder::new(store.clone(), registry(), Arc::new(Ids(AtomicU64::new(861))))
+    let service = TaskExecutionServiceBuilder::new(store.clone(), registry(), Arc::new(Ids(Atomic::<u64>::new(861))))
         .build()
         .await
         .expect("first service builds");
-    store.fail_next_release.store(true, Ordering::Release);
+    store.fail_next_release.store(true);
 
     let (first, concurrent) = tokio::join!(service.shutdown(), service.shutdown());
     let (
@@ -4936,7 +4953,7 @@ async fn test_subsequent_shutdown_retries_transient_owner_release_failure() {
         .shutdown()
         .await
         .expect("later explicit shutdown retries owner release");
-    let next = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(AtomicU64::new(862))))
+    let next = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(Atomic::<u64>::new(862))))
         .build()
         .await
         .expect("next service acquires the released owner");
@@ -4947,11 +4964,12 @@ async fn test_subsequent_shutdown_retries_transient_owner_release_failure() {
 async fn test_shutdown_fences_cancel_calls_from_previous_owner() {
     let store: Arc<dyn TaskStore> = Arc::new(MemoryTaskStore::new(16));
     let first_builder =
-        TaskExecutionServiceBuilder::new(Arc::clone(&store), registry(), Arc::new(Ids(AtomicU64::new(761))));
+        TaskExecutionServiceBuilder::new(Arc::clone(&store), registry(), Arc::new(Ids(Atomic::<u64>::new(761))));
     let first = first_builder.build().await.unwrap();
     first.shutdown().await.unwrap();
 
-    let mut second_builder = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(AtomicU64::new(762))));
+    let mut second_builder =
+        TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(Atomic::<u64>::new(762))));
     second_builder
         .register_handler_with_options::<Counter, _>(
             descriptor(CancellationMode::Cooperative),
@@ -5026,7 +5044,7 @@ async fn test_shutdown_waits_for_external_cancel_hook() {
             Ok(())
         })
     });
-    let mut builder = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(AtomicU64::new(771))));
+    let mut builder = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(Atomic::<u64>::new(771))));
     builder
         .register_handler_with_options::<Counter, _>(
             descriptor(CancellationMode::ExternalHook),
@@ -5074,7 +5092,7 @@ async fn test_typed_service_persists_sqlite_terminal_transition() {
     ));
     let store: Arc<dyn TaskStore> = Arc::new(task::store::SqliteTaskStore::open(&path).unwrap());
     let mut builder =
-        TaskExecutionServiceBuilder::new(Arc::clone(&store), registry(), Arc::new(Ids(AtomicU64::new(1001))));
+        TaskExecutionServiceBuilder::new(Arc::clone(&store), registry(), Arc::new(Ids(Atomic::<u64>::new(1001))));
     builder
         .register_handler_with_options::<Counter, _>(
             descriptor(CancellationMode::Cooperative),
@@ -5111,7 +5129,7 @@ async fn test_typed_service_fences_build_until_shutdown_releases_owner() {
     ));
     let store: Arc<dyn TaskStore> = Arc::new(task::store::SqliteTaskStore::open(&path).unwrap());
     let build =
-        || TaskExecutionServiceBuilder::new(Arc::clone(&store), registry(), Arc::new(Ids(AtomicU64::new(1101))));
+        || TaskExecutionServiceBuilder::new(Arc::clone(&store), registry(), Arc::new(Ids(Atomic::<u64>::new(1101))));
     let first = build().build().await.unwrap();
     let second = build().build().await;
     assert!(matches!(

@@ -30,11 +30,9 @@ use std::process::Command;
 use std::process::Stdio;
 use std::sync::Arc;
 use std::sync::OnceLock;
-use std::sync::atomic::AtomicU64;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+use qubit_atomic::Atomic;
 use qubit_codec::ValueBytesCodecDescriptor;
 use qubit_codec::ValueBytesCodecRegistration;
 use qubit_codec::ValueBytesCodecRegistry;
@@ -93,7 +91,7 @@ impl HasModelId for CrashPayload {
     const MODEL_ID: ModelId = ModelId::new(PAYLOAD_TYPE_ID);
 }
 static WORKER: OnceLock<WorkerFixture> = OnceLock::new();
-static NEXT_TEST_ID: AtomicU64 = AtomicU64::new(10_000);
+static NEXT_TEST_ID: Atomic<u64> = Atomic::<u64>::const_new(10_000);
 
 #[derive(Default)]
 struct JsonValueCodec;
@@ -124,7 +122,7 @@ static JSON_CODEC: ValueBytesCodecRegistration = ValueCodecRegistration::new(
 );
 
 fn new_task_id() -> TaskId {
-    TaskId::from_id(Id::new(NEXT_TEST_ID.fetch_add(1, Ordering::Relaxed)))
+    TaskId::from_id(Id::new(NEXT_TEST_ID.relaxed().fetch_inc()))
 }
 
 fn codec_registry() -> Arc<ValueBytesCodecRegistry> {
@@ -332,14 +330,14 @@ fn request(id: TaskId) -> TaskRequest<CrashPayload> {
 
 struct RestartHandler {
     starts: mpsc::UnboundedSender<TaskId>,
-    count: Arc<AtomicUsize>,
+    count: Arc<Atomic<usize>>,
     gate: Arc<Semaphore>,
 }
 
 impl TaskHandler<CrashPayload> for RestartHandler {
     fn run<'a>(&'a self, _payload: CrashPayload, context: TaskContext) -> TaskFuture<'a, TaskRunResult> {
         Box::pin(async move {
-            self.count.fetch_add(1, Ordering::SeqCst);
+            self.count.seq_cst().fetch_inc();
             self.starts
                 .send(context.task_id())
                 .expect("restart observer remains open");
@@ -351,24 +349,24 @@ impl TaskHandler<CrashPayload> for RestartHandler {
     }
 }
 
-struct TestServiceIds(AtomicU64);
+struct TestServiceIds(Atomic<u64>);
 
 impl IdGenerator<Id, IdGenerationError> for TestServiceIds {
     fn generate(&self) -> Result<Id, IdGenerationError> {
-        Ok(Id::new(self.0.fetch_add(1, Ordering::Relaxed)))
+        Ok(Id::new(self.0.relaxed().fetch_inc()))
     }
 }
 
 fn service_builder(
     store: Arc<SqliteTaskStore>,
     starts: Option<mpsc::UnboundedSender<TaskId>>,
-    count: Arc<AtomicUsize>,
+    count: Arc<Atomic<usize>>,
     gate: Arc<Semaphore>,
 ) -> TaskExecutionServiceBuilder {
     let mut builder = TaskExecutionServiceBuilder::new(
         store as Arc<dyn TaskStore>,
         codec_registry(),
-        Arc::new(TestServiceIds(AtomicU64::new(9_000_000))),
+        Arc::new(TestServiceIds(Atomic::<u64>::new(9_000_000))),
     );
     if let Some(starts) = starts {
         builder
@@ -450,7 +448,7 @@ async fn assert_recovery(mode: &str) {
     drop(store);
 
     let (starts, mut observed) = mpsc::unbounded_channel();
-    let count = Arc::new(AtomicUsize::new(0));
+    let count = Arc::new(Atomic::<usize>::new(0));
     let gate = Arc::new(Semaphore::new(0));
     let store = Arc::new(SqliteTaskStore::open(database.path()).expect("recovery store opens"));
     let service = service_builder(Arc::clone(&store), Some(starts), Arc::clone(&count), Arc::clone(&gate))
@@ -465,7 +463,7 @@ async fn assert_recovery(mode: &str) {
             .expect("terminal summary reads")
             .expect("terminal task remains retained");
         assert_eq!(recovered, before.summary, "terminal lifecycle remains unchanged");
-        assert_eq!(count.load(Ordering::SeqCst), 0, "terminal work never restarts");
+        assert_eq!(count.load_seq_cst(), 0, "terminal work never restarts");
         service.shutdown().await.expect("replacement service closes");
         return;
     }
@@ -496,7 +494,7 @@ async fn assert_recovery(mode: &str) {
         Some(&b"completed"[..])
     );
     service.shutdown().await.expect("replacement service closes");
-    assert_eq!(count.load(Ordering::SeqCst), 1);
+    assert_eq!(count.load_seq_cst(), 1);
 }
 
 /// Committed acceptance is retained before any handler starts and later
@@ -529,7 +527,7 @@ async fn test_killed_running_worker_blocks_without_matching_handler() {
     let service = service_builder(
         Arc::clone(&store),
         None,
-        Arc::new(AtomicUsize::new(0)),
+        Arc::new(Atomic::<usize>::new(0)),
         Arc::new(Semaphore::new(0)),
     )
     .build()

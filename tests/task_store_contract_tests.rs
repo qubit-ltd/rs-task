@@ -9,7 +9,6 @@
 mod common;
 mod support;
 
-#[cfg(feature = "sqlite")]
 use std::env;
 #[cfg(feature = "sqlite")]
 use std::fs;
@@ -17,13 +16,13 @@ use std::fs;
 use std::num::NonZeroUsize;
 #[cfg(feature = "sqlite")]
 use std::sync::Arc;
-#[cfg(feature = "sqlite")]
-use std::sync::atomic::AtomicUsize;
-#[cfg(feature = "sqlite")]
-use std::sync::atomic::Ordering;
 
 #[cfg(feature = "sqlite")]
+#[cfg(feature = "sqlite")]
+#[cfg(feature = "sqlite")]
 use common::sqlite_paths;
+#[cfg(feature = "sqlite")]
+use qubit_atomic::Atomic;
 #[cfg(feature = "sqlite")]
 use qubit_codec::ValueBytesCodecDescriptor;
 #[cfg(feature = "sqlite")]
@@ -125,12 +124,12 @@ static IDENTITY_PROBE_REGISTRATION: ValueBytesCodecRegistration = ValueBytesCode
 );
 
 #[cfg(feature = "sqlite")]
-struct SequenceIds(AtomicUsize);
+struct SequenceIds(Atomic<usize>);
 
 #[cfg(feature = "sqlite")]
 impl qubit_id::IdGenerator for SequenceIds {
     fn generate(&self) -> Result<Id, qubit_id::IdGenerationError> {
-        let generated = match self.0.fetch_add(1, Ordering::Relaxed) {
+        let generated = match self.0.relaxed().fetch_inc() {
             0 => 883,
             _ => 886,
         };
@@ -502,7 +501,7 @@ async fn test_sqlite_duplicate_generated_identity_does_not_fault_service() {
 
     let store = Arc::new(SqliteTaskStore::open(&path).expect("reopen for task service"));
     let codecs = Arc::new(ValueBytesCodecRegistry::from_registrations([&IDENTITY_PROBE_REGISTRATION]).unwrap());
-    let mut builder = TaskExecutionServiceBuilder::new(store, codecs, Arc::new(SequenceIds(AtomicUsize::new(0))));
+    let mut builder = TaskExecutionServiceBuilder::new(store, codecs, Arc::new(SequenceIds(Atomic::<usize>::new(0))));
     builder
         .register_handler_with_options::<IdentityProbe, _>(
             TaskHandlerDescriptor::for_payload::<IdentityProbe>("identity.service", 1),

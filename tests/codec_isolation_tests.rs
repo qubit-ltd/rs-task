@@ -11,13 +11,10 @@ use std::convert::Infallible;
 use std::sync::Arc;
 use std::sync::Condvar;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::AtomicU64;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use futures::FutureExt;
+use qubit_atomic::Atomic;
 use qubit_codec::ValueBytesCodecDescriptor;
 use qubit_codec::ValueBytesCodecRegistration;
 use qubit_codec::ValueBytesCodecRegistry;
@@ -89,7 +86,7 @@ struct BlockingCodec;
 
 static ENCODER_GATE: std::sync::OnceLock<Arc<Gate>> = std::sync::OnceLock::new();
 static CANCEL_ENCODER_GATE: std::sync::OnceLock<Arc<Gate>> = std::sync::OnceLock::new();
-static PANIC_ENCODER: AtomicBool = AtomicBool::new(false);
+static PANIC_ENCODER: Atomic<bool> = Atomic::<bool>::const_new(false);
 static DECODER_GATE: std::sync::OnceLock<Arc<Gate>> = std::sync::OnceLock::new();
 
 impl ValueEncoder<Payload> for BlockingCodec {
@@ -97,10 +94,7 @@ impl ValueEncoder<Payload> for BlockingCodec {
     type Error = Infallible;
 
     fn encode(&mut self, value: &Payload) -> Result<Self::Output, Self::Error> {
-        assert!(
-            !PANIC_ENCODER.swap(false, Ordering::AcqRel),
-            "intentional encoder panic"
-        );
+        assert!(!PANIC_ENCODER.fetch_clear(), "intentional encoder panic");
         let gate = if value.0 {
             CANCEL_ENCODER_GATE.get().expect("cancel encoder gate installed")
         } else {
@@ -141,11 +135,11 @@ impl TaskHandler<Payload> for Handler {
     }
 }
 
-struct Ids(AtomicU64);
+struct Ids(Atomic<u64>);
 
 impl IdGenerator for Ids {
     fn generate(&self) -> Result<Id, IdGenerationError> {
-        Ok(Id::new(self.0.fetch_add(1, Ordering::Relaxed)))
+        Ok(Id::new(self.0.relaxed().fetch_inc()))
     }
 }
 
@@ -161,7 +155,7 @@ async fn test_submit_codec_does_not_block_current_thread_runtime() {
         "one codec test"
     );
     let codecs = Arc::new(ValueBytesCodecRegistry::from_registrations([&REGISTRATION]).expect("codec registry builds"));
-    let ids = Arc::new(Ids(AtomicU64::new(1)));
+    let ids = Arc::new(Ids(Atomic::<u64>::new(1)));
     let mut builder = TaskExecutionServiceBuilder::new(
         Arc::new(MemoryTaskStore::new(100)),
         codecs,
@@ -176,12 +170,12 @@ async fn test_submit_codec_does_not_block_current_thread_runtime() {
         .expect("handler registers");
     let service = builder.build().await.expect("service builds");
 
-    let heartbeats = Arc::new(AtomicUsize::new(0));
+    let heartbeats = Arc::new(Atomic::<usize>::new(0));
     let heartbeat_count = Arc::clone(&heartbeats);
     let heartbeat = tokio::spawn(async move {
         loop {
             tokio::time::sleep(Duration::from_millis(2)).await;
-            heartbeat_count.fetch_add(1, Ordering::Relaxed);
+            heartbeat_count.relaxed().fetch_inc();
         }
     });
     tokio::task::yield_now().await;
@@ -193,7 +187,7 @@ async fn test_submit_codec_does_not_block_current_thread_runtime() {
         if entered {
             std::thread::sleep(Duration::from_millis(60));
         }
-        let count = observed_heartbeats.load(Ordering::Relaxed);
+        let count = observed_heartbeats.load_relaxed();
         release_gate.release();
         (entered, count)
     });
@@ -216,7 +210,7 @@ async fn test_submit_codec_does_not_block_current_thread_runtime() {
         if entered {
             std::thread::sleep(Duration::from_millis(60));
         }
-        let count = cancel_observed_heartbeats.load(Ordering::Relaxed);
+        let count = cancel_observed_heartbeats.load_relaxed();
         cancel_release_gate.release();
         (entered, count)
     });
@@ -248,11 +242,7 @@ async fn test_submit_codec_does_not_block_current_thread_runtime() {
         cancel_encoder_heartbeats > 0,
         "runtime heartbeat advances during cancelled encoding"
     );
-    assert_eq!(
-        ids.0.load(Ordering::Relaxed),
-        2,
-        "cancelled encoding does not allocate an ID"
-    );
+    assert_eq!(ids.0.load_relaxed(), 2, "cancelled encoding does not allocate an ID");
 
     let decoder_release_gate = Arc::clone(&decoder_gate);
     let observed_heartbeats = Arc::clone(&heartbeats);
@@ -261,7 +251,7 @@ async fn test_submit_codec_does_not_block_current_thread_runtime() {
         if entered {
             std::thread::sleep(Duration::from_millis(60));
         }
-        let count = observed_heartbeats.load(Ordering::Relaxed);
+        let count = observed_heartbeats.load_relaxed();
         decoder_release_gate.release();
         (entered, count)
     });
@@ -283,7 +273,7 @@ async fn test_submit_codec_does_not_block_current_thread_runtime() {
         summary.cancel_requested,
         "cancellation intent remains set during decoder preparation"
     );
-    PANIC_ENCODER.store(true, Ordering::Release);
+    PANIC_ENCODER.store(true);
     let panic_submit = std::panic::AssertUnwindSafe(service.submit(TaskRequest::new(
         "test.codec",
         1,

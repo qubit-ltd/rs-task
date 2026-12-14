@@ -11,12 +11,9 @@ use std::convert::Infallible;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::AtomicU64;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+use qubit_atomic::Atomic;
 use qubit_codec::ValueBytesCodecDescriptor;
 use qubit_codec::ValueBytesCodecRegistration;
 use qubit_codec::ValueBytesCodecRegistry;
@@ -107,11 +104,11 @@ static CODEC_REGISTRATION: ValueBytesCodecRegistration = ValueCodecRegistration:
     ),
 );
 
-struct Ids(AtomicU64);
+struct Ids(Atomic<u64>);
 
 impl IdGenerator for Ids {
     fn generate(&self) -> Result<Id, IdGenerationError> {
-        Ok(Id::new(self.0.fetch_add(1, Ordering::Relaxed)))
+        Ok(Id::new(self.0.relaxed().fetch_inc()))
     }
 }
 
@@ -140,7 +137,7 @@ fn request_resources(cpu_slots: u32, gpu_count: u32) -> TaskRequest<Counter> {
 }
 
 struct ReadyScanGate {
-    armed: AtomicBool,
+    armed: Atomic<bool>,
     reached: Notify,
     release: Semaphore,
     completed: Notify,
@@ -180,13 +177,13 @@ struct StartTrace {
     scan_deadline_pairs: Mutex<Vec<ScanDeadlinePair>>,
     deadline_changed: Notify,
     ready_scan_changed: Notify,
-    blocked_transitions: AtomicUsize,
+    blocked_transitions: Atomic<usize>,
     yield_probe: Mutex<Option<Arc<YieldProbe>>>,
 }
 
 struct YieldProbe {
     first_page_returned: Notify,
-    observed_page_count: AtomicUsize,
+    observed_page_count: Atomic<usize>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -198,7 +195,7 @@ struct ScanDeadlinePair {
 }
 
 struct StartCasGate {
-    armed: AtomicBool,
+    armed: Atomic<bool>,
     reached: Notify,
     release: Semaphore,
 }
@@ -219,7 +216,7 @@ fn test_now_ms() -> u64 {
 
 async fn retry_deadline_crossing_boundary(store: Arc<dyn TaskStore>, id: TaskId) -> Result<(), String> {
     let gate = Arc::new(ReadyScanGate {
-        armed: AtomicBool::new(false),
+        armed: Atomic::<bool>::new(false),
         reached: Notify::new(),
         release: Semaphore::new(0),
         completed: Notify::new(),
@@ -234,7 +231,7 @@ async fn retry_deadline_crossing_boundary(store: Arc<dyn TaskStore>, id: TaskId)
     let started_handler = Arc::new(Notify::new());
     let handler_release = Arc::new(Semaphore::new(1));
     let codecs = Arc::new(ValueBytesCodecRegistry::from_registrations([&CODEC_REGISTRATION]).unwrap());
-    let mut builder = TaskExecutionServiceBuilder::new(gated_store, codecs, Arc::new(Ids(AtomicU64::new(9000))))
+    let mut builder = TaskExecutionServiceBuilder::new(gated_store, codecs, Arc::new(Ids(Atomic::<u64>::new(9000))))
         .capacity(ResourceCapacity {
             cpu_slots: 1,
             ..ResourceCapacity::default()
@@ -245,7 +242,7 @@ async fn retry_deadline_crossing_boundary(store: Arc<dyn TaskStore>, id: TaskId)
             Arc::new(GatedHandler {
                 started: Arc::clone(&started_handler),
                 release: handler_release,
-                calls: Arc::new(AtomicUsize::new(0)),
+                calls: Arc::new(Atomic::<usize>::new(0)),
             }),
             HandlerOptions::new(),
         )
@@ -259,7 +256,7 @@ async fn retry_deadline_crossing_boundary(store: Arc<dyn TaskStore>, id: TaskId)
     let reached = gate.reached.notified();
     tokio::pin!(reached);
     reached.as_mut().enable();
-    gate.armed.store(true, Ordering::Release);
+    gate.armed.store(true);
     let mut wake_request = TaskRequest::new(
         "test.unregistered-wakeup",
         1,
@@ -485,7 +482,7 @@ impl TaskStore for GatedReadyStore {
                 return Err(StoreError::Conflict);
             }
             if let Some(gate) = &self.start_gate
-                && gate.armed.swap(false, Ordering::AcqRel)
+                && gate.armed.fetch_clear()
             {
                 gate.reached.notify_one();
                 gate.release.acquire().await.expect("start gate stays open").forget();
@@ -510,7 +507,7 @@ impl TaskStore for GatedReadyStore {
                 && result.is_ok()
                 && let Some(trace) = &self.trace
             {
-                trace.blocked_transitions.fetch_add(1, Ordering::AcqRel);
+                trace.blocked_transitions.fetch_inc();
             }
             result
         })
@@ -534,7 +531,7 @@ impl TaskStore for GatedReadyStore {
                     .lock()
                     .expect("pending scan-time lock is not poisoned") = Some(now_ms);
             }
-            if after.is_none() && self.gate.armed.swap(false, Ordering::AcqRel) {
+            if after.is_none() && self.gate.armed.fetch_clear() {
                 self.gate.reached.notify_one();
                 self.gate
                     .release
@@ -589,7 +586,7 @@ impl TaskStore for GatedReadyStore {
                         scan_now_ms: scan_now_ms.flatten(),
                         deadline_now_ms: now_ms,
                         next_retry_deadline_ms,
-                        blocked_transition_count: trace.blocked_transitions.load(Ordering::Acquire),
+                        blocked_transition_count: trace.blocked_transitions.load(),
                     });
                 trace.deadline_changed.notify_waiters();
             }
@@ -655,7 +652,7 @@ async fn bypass_fixture(
     Arc<Semaphore>,
 ) {
     let gate = Arc::new(ReadyScanGate {
-        armed: AtomicBool::new(false),
+        armed: Atomic::<bool>::new(false),
         reached: Notify::new(),
         release: Semaphore::new(0),
         completed: Notify::new(),
@@ -671,7 +668,7 @@ async fn bypass_fixture(
     let release = Arc::new(Semaphore::new(0));
     let codecs =
         Arc::new(ValueBytesCodecRegistry::from_registrations([&CODEC_REGISTRATION]).expect("codec registration"));
-    let mut builder = TaskExecutionServiceBuilder::new(store, codecs, Arc::new(Ids(AtomicU64::new(1000))))
+    let mut builder = TaskExecutionServiceBuilder::new(store, codecs, Arc::new(Ids(Atomic::<u64>::new(1000))))
         .capacity(ResourceCapacity {
             cpu_slots: 2,
             gpus: [("gpu-0".to_owned(), vec!["test".to_owned()])].into(),
@@ -686,7 +683,7 @@ async fn bypass_fixture(
             Arc::new(GatedHandler {
                 started: Arc::clone(&started),
                 release: Arc::clone(&release),
-                calls: Arc::new(AtomicUsize::new(0)),
+                calls: Arc::new(Atomic::<usize>::new(0)),
             }),
             HandlerOptions::new(),
         )
@@ -721,13 +718,13 @@ async fn complete_gated_scan(gate: &ReadyScanGate) {
 struct GatedHandler {
     started: Arc<Notify>,
     release: Arc<Semaphore>,
-    calls: Arc<AtomicUsize>,
+    calls: Arc<Atomic<usize>>,
 }
 
 impl TaskHandler<Counter> for GatedHandler {
     fn run<'a>(&'a self, _value: Counter, _context: TaskContext) -> TaskFuture<'a, TaskRunResult> {
         Box::pin(async move {
-            if self.calls.fetch_add(1, Ordering::Relaxed) == 0 {
+            if self.calls.relaxed().fetch_inc() == 0 {
                 self.started.notify_one();
                 self.release
                     .acquire()
@@ -744,7 +741,7 @@ impl TaskHandler<Counter> for GatedHandler {
 async fn test_ready_scan_yields_between_pages_and_honors_shutdown() {
     const TIMEOUT: Duration = Duration::from_secs(2);
     let gate = Arc::new(ReadyScanGate {
-        armed: AtomicBool::new(false),
+        armed: Atomic::<bool>::new(false),
         reached: Notify::new(),
         release: Semaphore::new(0),
         completed: Notify::new(),
@@ -761,7 +758,7 @@ async fn test_ready_scan_yields_between_pages_and_honors_shutdown() {
     let mut builder = TaskExecutionServiceBuilder::new(
         store,
         Arc::new(ValueBytesCodecRegistry::from_registrations([&CODEC_REGISTRATION]).unwrap()),
-        Arc::new(Ids(AtomicU64::new(40_000))),
+        Arc::new(Ids(Atomic::<u64>::new(40_000))),
     )
     .capacity(ResourceCapacity {
         cpu_slots: 1,
@@ -776,7 +773,7 @@ async fn test_ready_scan_yields_between_pages_and_honors_shutdown() {
             Arc::new(GatedHandler {
                 started: Arc::clone(&started),
                 release: Arc::clone(&handler_release),
-                calls: Arc::new(AtomicUsize::new(0)),
+                calls: Arc::new(Atomic::<usize>::new(0)),
             }),
             HandlerOptions::new(),
         )
@@ -796,7 +793,7 @@ async fn test_ready_scan_yields_between_pages_and_honors_shutdown() {
     }
 
     let scans_before_queue = ready_scan_count(&trace);
-    gate.armed.store(true, Ordering::Release);
+    gate.armed.store(true);
     let waiting_tasks = vec![
         service
             .submit(request_resources(1, 0))
@@ -828,7 +825,7 @@ async fn test_ready_scan_yields_between_pages_and_honors_shutdown() {
 
     let probe = Arc::new(YieldProbe {
         first_page_returned: Notify::new(),
-        observed_page_count: AtomicUsize::new(0),
+        observed_page_count: Atomic::<usize>::new(0),
     });
     *trace.yield_probe.lock().expect("yield-probe lock is not poisoned") = Some(Arc::clone(&probe));
     let probe_trace = Arc::clone(&trace);
@@ -837,9 +834,7 @@ async fn test_ready_scan_yields_between_pages_and_honors_shutdown() {
     let (probe_tx, probe_rx) = tokio::sync::oneshot::channel();
     let mut probe_worker = tokio::spawn(async move {
         probe_task.first_page_returned.notified().await;
-        probe_task
-            .observed_page_count
-            .store(ready_scan_count(&probe_trace), Ordering::Release);
+        probe_task.observed_page_count.store(ready_scan_count(&probe_trace));
         let shutdown = probe_service.shutdown();
         tokio::pin!(shutdown);
         let shutdown_was_requested = futures::poll!(shutdown.as_mut()).is_pending();
@@ -873,7 +868,7 @@ async fn test_ready_scan_yields_between_pages_and_honors_shutdown() {
     }
     let only_running_task_started =
         trace.ids.lock().expect("start trace lock is not poisoned").as_slice() == [running.summary.id];
-    let observed_pages = probe.observed_page_count.load(Ordering::Acquire);
+    let observed_pages = probe.observed_page_count.load();
     let scans_after_shutdown = ready_scan_count(&trace);
 
     assert!(
@@ -911,7 +906,7 @@ async fn test_ready_scan_yields_between_pages_and_honors_shutdown() {
 #[tokio::test]
 async fn test_typed_resource_request_above_capacity_is_blocked() {
     let gate = Arc::new(ReadyScanGate {
-        armed: AtomicBool::new(false),
+        armed: Atomic::<bool>::new(false),
         reached: Notify::new(),
         release: Semaphore::new(0),
         completed: Notify::new(),
@@ -924,18 +919,19 @@ async fn test_typed_resource_request_above_capacity_is_blocked() {
         trace: Some(Arc::clone(&trace)),
     });
     let codecs = Arc::new(ValueBytesCodecRegistry::from_registrations([&CODEC_REGISTRATION]).unwrap());
-    let mut builder =
-        TaskExecutionServiceBuilder::new(store, codecs, Arc::new(Ids(AtomicU64::new(1)))).capacity(ResourceCapacity {
+    let mut builder = TaskExecutionServiceBuilder::new(store, codecs, Arc::new(Ids(Atomic::<u64>::new(1)))).capacity(
+        ResourceCapacity {
             cpu_slots: 1,
             ..ResourceCapacity::default()
-        });
+        },
+    );
     builder
         .register_handler_with_options::<Counter, _>(
             descriptor(),
             Arc::new(GatedHandler {
                 started: Arc::new(Notify::new()),
                 release: Arc::new(Semaphore::new(0)),
-                calls: Arc::new(AtomicUsize::new(0)),
+                calls: Arc::new(Atomic::<usize>::new(0)),
             }),
             HandlerOptions::new(),
         )
@@ -974,7 +970,7 @@ async fn test_typed_resource_request_above_capacity_is_blocked() {
 #[tokio::test]
 async fn test_scheduler_waits_without_scanning_when_max_running_is_full() {
     let gate = Arc::new(ReadyScanGate {
-        armed: AtomicBool::new(false),
+        armed: Atomic::<bool>::new(false),
         reached: Notify::new(),
         release: Semaphore::new(0),
         completed: Notify::new(),
@@ -989,7 +985,7 @@ async fn test_scheduler_waits_without_scanning_when_max_running_is_full() {
     let started = Arc::new(Notify::new());
     let release = Arc::new(Semaphore::new(0));
     let codecs = Arc::new(ValueBytesCodecRegistry::from_registrations([&CODEC_REGISTRATION]).unwrap());
-    let mut builder = TaskExecutionServiceBuilder::new(store, codecs, Arc::new(Ids(AtomicU64::new(50))))
+    let mut builder = TaskExecutionServiceBuilder::new(store, codecs, Arc::new(Ids(Atomic::<u64>::new(50))))
         .max_running_tasks(NonZeroUsize::new(1).expect("nonzero limit"))
         .capacity(ResourceCapacity {
             cpu_slots: 1,
@@ -1001,7 +997,7 @@ async fn test_scheduler_waits_without_scanning_when_max_running_is_full() {
             Arc::new(GatedHandler {
                 started: Arc::clone(&started),
                 release: Arc::clone(&release),
-                calls: Arc::new(AtomicUsize::new(0)),
+                calls: Arc::new(Atomic::<usize>::new(0)),
             }),
             HandlerOptions::new(),
         )
@@ -1054,11 +1050,11 @@ async fn test_typed_resource_reservation_waits_until_capacity_is_released() {
     let codecs = Arc::new(ValueBytesCodecRegistry::from_registrations([&CODEC_REGISTRATION]).unwrap());
     let started = Arc::new(Notify::new());
     let release = Arc::new(Semaphore::new(0));
-    let calls = Arc::new(AtomicUsize::new(0));
+    let calls = Arc::new(Atomic::<usize>::new(0));
     let mut builder = TaskExecutionServiceBuilder::new(
         Arc::new(MemoryTaskStore::new(8)),
         codecs,
-        Arc::new(Ids(AtomicU64::new(10))),
+        Arc::new(Ids(Atomic::<u64>::new(10))),
     )
     .capacity(ResourceCapacity {
         cpu_slots: 1,
@@ -1108,11 +1104,11 @@ async fn test_scheduler_skips_resource_blocked_task_without_consuming_run_slot()
     let codecs = Arc::new(ValueBytesCodecRegistry::from_registrations([&CODEC_REGISTRATION]).unwrap());
     let started = Arc::new(Notify::new());
     let release = Arc::new(Semaphore::new(0));
-    let calls = Arc::new(AtomicUsize::new(0));
+    let calls = Arc::new(Atomic::<usize>::new(0));
     let mut builder = TaskExecutionServiceBuilder::new(
         Arc::new(MemoryTaskStore::new(8)),
         codecs,
-        Arc::new(Ids(AtomicU64::new(100))),
+        Arc::new(Ids(Atomic::<u64>::new(100))),
     )
     .capacity(ResourceCapacity {
         cpu_slots: 2,
@@ -1186,7 +1182,7 @@ async fn test_resource_bypass_limit_starts_old_gpu_task_before_second_new_cpu_ta
         TaskState::Succeeded
     );
 
-    gate.armed.store(true, Ordering::Release);
+    gate.armed.store(true);
     let second_bypass = service
         .submit(request_resources(1, 0))
         .await
@@ -1240,7 +1236,7 @@ async fn test_resource_bypass_limit_clears_when_anchor_is_cancelled() {
         TaskState::Succeeded
     );
 
-    gate.armed.store(true, Ordering::Release);
+    gate.armed.store(true);
     let waiting = service
         .submit(request_resources(1, 0))
         .await
@@ -1282,7 +1278,7 @@ async fn test_resource_bypass_limit_preserves_anchor_across_ready_pages() {
         .await
         .expect("first handler did not start");
 
-    gate.armed.store(true, Ordering::Release);
+    gate.armed.store(true);
     let impossible_a = service
         .submit(request_resources(0, 2))
         .await
@@ -1322,7 +1318,7 @@ async fn test_resource_bypass_limit_preserves_anchor_across_ready_pages() {
         TaskState::Blocked { .. }
     ));
 
-    gate.armed.store(true, Ordering::Release);
+    gate.armed.store(true);
     let waiting_a = service
         .submit(request_resources(1, 0))
         .await
@@ -1368,7 +1364,7 @@ async fn test_resource_bypass_limit_rescans_anchor_beyond_persistent_first_page(
         .await
         .expect("first handler did not start");
 
-    gate.armed.store(true, Ordering::Release);
+    gate.armed.store(true);
     let earlier_a = service
         .submit(request_resources(0, 0))
         .await
@@ -1413,7 +1409,7 @@ async fn test_resource_bypass_limit_rescans_anchor_beyond_persistent_first_page(
     assert!(matches!(earlier_b_summary.state, TaskState::Queued));
     let first_page_cursor = TaskCursor::new(earlier_b_summary.accepted_at_ms, earlier_b.summary.id);
 
-    gate.armed.store(true, Ordering::Release);
+    gate.armed.store(true);
     let waiting = service
         .submit(request_resources(1, 0))
         .await
@@ -1505,7 +1501,7 @@ async fn test_resource_release_during_ready_scan_is_not_lost() {
     let started = Arc::new(Notify::new());
     let release_handler = Arc::new(Semaphore::new(0));
     let gate = Arc::new(ReadyScanGate {
-        armed: AtomicBool::new(false),
+        armed: Atomic::<bool>::new(false),
         reached: Notify::new(),
         release: Semaphore::new(0),
         completed: Notify::new(),
@@ -1516,7 +1512,7 @@ async fn test_resource_release_during_ready_scan_is_not_lost() {
         start_gate: None,
         trace: None,
     });
-    let mut builder = TaskExecutionServiceBuilder::new(store, codecs, Arc::new(Ids(AtomicU64::new(200))))
+    let mut builder = TaskExecutionServiceBuilder::new(store, codecs, Arc::new(Ids(Atomic::<u64>::new(200))))
         .capacity(ResourceCapacity {
             cpu_slots: 1,
             ..ResourceCapacity::default()
@@ -1528,7 +1524,7 @@ async fn test_resource_release_during_ready_scan_is_not_lost() {
             Arc::new(GatedHandler {
                 started: Arc::clone(&started),
                 release: Arc::clone(&release_handler),
-                calls: Arc::new(AtomicUsize::new(0)),
+                calls: Arc::new(Atomic::<usize>::new(0)),
             }),
             HandlerOptions::new(),
         )
@@ -1539,7 +1535,7 @@ async fn test_resource_release_during_ready_scan_is_not_lost() {
     let scan_reached = gate.reached.notified();
     tokio::pin!(scan_reached);
     scan_reached.as_mut().enable();
-    gate.armed.store(true, Ordering::Release);
+    gate.armed.store(true);
     let waiting = service.submit(request(1)).await.unwrap();
     tokio::time::timeout(Duration::from_secs(2), scan_reached)
         .await
@@ -1562,13 +1558,13 @@ async fn test_resource_release_during_ready_scan_is_not_lost() {
 async fn test_cancel_during_start_cas_releases_reservation_without_running_handler() {
     let codecs = Arc::new(ValueBytesCodecRegistry::from_registrations([&CODEC_REGISTRATION]).unwrap());
     let ready_gate = Arc::new(ReadyScanGate {
-        armed: AtomicBool::new(false),
+        armed: Atomic::<bool>::new(false),
         reached: Notify::new(),
         release: Semaphore::new(0),
         completed: Notify::new(),
     });
     let start_gate = Arc::new(StartCasGate {
-        armed: AtomicBool::new(true),
+        armed: Atomic::<bool>::new(true),
         reached: Notify::new(),
         release: Semaphore::new(0),
     });
@@ -1580,8 +1576,8 @@ async fn test_cancel_during_start_cas_releases_reservation_without_running_handl
     });
     let started = Arc::new(Notify::new());
     let release_handler = Arc::new(Semaphore::new(0));
-    let calls = Arc::new(AtomicUsize::new(0));
-    let mut builder = TaskExecutionServiceBuilder::new(store, codecs, Arc::new(Ids(AtomicU64::new(900)))).capacity(
+    let calls = Arc::new(Atomic::<usize>::new(0));
+    let mut builder = TaskExecutionServiceBuilder::new(store, codecs, Arc::new(Ids(Atomic::<u64>::new(900)))).capacity(
         ResourceCapacity {
             cpu_slots: 1,
             ..ResourceCapacity::default()
@@ -1617,7 +1613,7 @@ async fn test_cancel_during_start_cas_releases_reservation_without_running_handl
         wait_for(&service, cancelled.summary.id, TaskState::is_terminal).await,
         TaskState::Cancelled
     );
-    assert_eq!(calls.load(Ordering::Relaxed), 0);
+    assert_eq!(calls.load_relaxed(), 0);
 
     release_handler.add_permits(1);
     let next = service.submit(request(1)).await.unwrap();
@@ -1625,6 +1621,6 @@ async fn test_cancel_during_start_cas_releases_reservation_without_running_handl
         wait_for(&service, next.summary.id, TaskState::is_terminal).await,
         TaskState::Succeeded
     );
-    assert_eq!(calls.load(Ordering::Relaxed), 1);
+    assert_eq!(calls.load_relaxed(), 1);
     service.shutdown().await.unwrap();
 }

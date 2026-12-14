@@ -20,6 +20,7 @@ use std::time::Instant;
 use std::time::SystemTime;
 use std::time::UNIX_EPOCH;
 
+use qubit_atomic::Atomic;
 use qubit_codec::ValueBytesCodecDescriptor;
 use qubit_codec::ValueBytesCodecRegistration;
 use qubit_codec::ValueBytesCodecRegistry;
@@ -325,7 +326,7 @@ fn self_test_probe_timing() -> Result<(), Box<dyn std::error::Error>> {
         let start = Instant::now();
         let cutoff = start + Duration::from_millis(10);
         let submissions = Arc::new(Mutex::new(HashMap::<u32, Instant>::new()));
-        let submit_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let submit_calls = Arc::new(Atomic::<usize>::new(0));
         let launch = Arc::new({
             let submissions = Arc::clone(&submissions);
             let submit_calls = Arc::clone(&submit_calls);
@@ -340,7 +341,7 @@ fn self_test_probe_timing() -> Result<(), Box<dyn std::error::Error>> {
                         return false;
                     }
                     drop(submissions);
-                    submit_calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    submit_calls.relaxed().fetch_inc();
                     true
                 }
             }
@@ -360,7 +361,7 @@ fn self_test_probe_timing() -> Result<(), Box<dyn std::error::Error>> {
             ..ProbeMetrics::default()
         };
         metrics.validate()?;
-        if launched != 1 || submitted != 0 || submit_calls.load(std::sync::atomic::Ordering::Relaxed) != 0 {
+        if launched != 1 || submitted != 0 || submit_calls.load_relaxed() != 0 {
             return Err("a dispatched probe at the cutoff must not call submit".into());
         }
         Ok::<(), Box<dyn std::error::Error>>(())
@@ -600,9 +601,9 @@ type AcceptIntervals = Arc<Mutex<HashMap<u32, AcceptInterval>>>;
 struct CountingStore {
     inner: Arc<SqliteTaskStore>,
     target: Mutex<Option<TaskId>>,
-    read_started: std::sync::atomic::AtomicUsize,
-    read_returned: std::sync::atomic::AtomicUsize,
-    read_errors: std::sync::atomic::AtomicUsize,
+    read_started: Atomic<usize>,
+    read_returned: Atomic<usize>,
+    read_errors: Atomic<usize>,
     accept_intervals: AcceptIntervals,
     commit: Mutex<Option<(Instant, Instant)>>,
 }
@@ -642,13 +643,13 @@ impl TaskStore for CountingStore {
         Box::pin(async move {
             let tracked = self.target.lock().expect("target lock").as_ref() == Some(&id);
             if tracked {
-                self.read_started.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                self.read_started.relaxed().fetch_inc();
             }
             let result = future.await;
             if tracked {
-                self.read_returned.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                self.read_returned.relaxed().fetch_inc();
                 if result.is_err() {
-                    self.read_errors.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    self.read_errors.relaxed().fetch_inc();
                 }
             }
             result
@@ -702,9 +703,9 @@ async fn run_real_store_round(
     let store = Arc::new(CountingStore {
         inner,
         target: Mutex::new(None),
-        read_started: std::sync::atomic::AtomicUsize::new(0),
-        read_returned: std::sync::atomic::AtomicUsize::new(0),
-        read_errors: std::sync::atomic::AtomicUsize::new(0),
+        read_started: Atomic::<usize>::new(0),
+        read_returned: Atomic::<usize>::new(0),
+        read_errors: Atomic::<usize>::new(0),
         accept_intervals: Arc::new(Mutex::new(HashMap::new())),
         commit: Mutex::new(None),
     });
@@ -924,9 +925,9 @@ async fn run_real_store_round(
     {
         return Err("terminal wait counts do not reconcile".into());
     }
-    let reads = store.read_started.load(std::sync::atomic::Ordering::Relaxed);
-    let read_returned = store.read_returned.load(std::sync::atomic::Ordering::Relaxed);
-    let read_errors = store.read_errors.load(std::sync::atomic::Ordering::Relaxed);
+    let reads = store.read_started.load_relaxed();
+    let read_returned = store.read_returned.load_relaxed();
+    let read_errors = store.read_errors.load_relaxed();
     debug_assert!(read_returned <= reads && read_errors <= read_returned);
     let mut startup = handler_startup
         .lock()
@@ -989,7 +990,7 @@ async fn run_round(
     let committed_at = Arc::new(Mutex::new(None));
     let barrier = Arc::new(Barrier::new(waiters.max(1) + 1));
     let mut tasks = Vec::with_capacity(waiters);
-    let read_count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let read_count = Arc::new(Atomic::<usize>::new(0));
 
     for connection in readers {
         let barrier = Arc::clone(&barrier);
@@ -1001,7 +1002,7 @@ async fn run_round(
             let mut interval = strategy.first_interval();
             let deadline = began + TIMEOUT;
             loop {
-                reads.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                reads.relaxed().fetch_inc();
                 let terminal: i64 = connection
                     .query_row("SELECT terminal FROM checkpoint WHERE id=1", [], |row| row.get(0))
                     .map_err(|_| PollError::Read)?;
@@ -1069,7 +1070,7 @@ async fn run_round(
                 .push(result.observed.duration_since(commit.1).as_micros());
         }
     }
-    outcome.checkpoint_reads = read_count.load(std::sync::atomic::Ordering::Relaxed);
+    outcome.checkpoint_reads = read_count.load_relaxed();
     Ok(outcome)
 }
 

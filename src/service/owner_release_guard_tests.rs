@@ -9,11 +9,9 @@
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+use qubit_atomic::Atomic;
 use tokio::sync::Notify;
 use tokio::sync::Semaphore;
 
@@ -43,12 +41,12 @@ struct GatedReleaseStore {
     entered: Notify,
     release_finished: Notify,
     resume: Semaphore,
-    first_release: AtomicBool,
-    failures_remaining: AtomicUsize,
-    panic_next_release: AtomicBool,
-    panic_on_construction: AtomicBool,
-    unsupported_next_release: AtomicBool,
-    gate_retry: AtomicBool,
+    first_release: Atomic<bool>,
+    failures_remaining: Atomic<usize>,
+    panic_next_release: Atomic<bool>,
+    panic_on_construction: Atomic<bool>,
+    unsupported_next_release: Atomic<bool>,
+    gate_retry: Atomic<bool>,
     retry_entered: Notify,
     retry_resume: Semaphore,
     failure_observed: Notify,
@@ -66,12 +64,12 @@ impl GatedReleaseStore {
             entered: Notify::new(),
             release_finished: Notify::new(),
             resume: Semaphore::new(0),
-            first_release: AtomicBool::new(true),
-            failures_remaining: AtomicUsize::new(0),
-            panic_next_release: AtomicBool::new(false),
-            panic_on_construction: AtomicBool::new(false),
-            unsupported_next_release: AtomicBool::new(false),
-            gate_retry: AtomicBool::new(false),
+            first_release: Atomic::<bool>::new(true),
+            failures_remaining: Atomic::<usize>::new(0),
+            panic_next_release: Atomic::<bool>::new(false),
+            panic_on_construction: Atomic::<bool>::new(false),
+            unsupported_next_release: Atomic::<bool>::new(false),
+            gate_retry: Atomic::<bool>::new(false),
             retry_entered: Notify::new(),
             retry_resume: Semaphore::new(0),
             failure_observed: Notify::new(),
@@ -137,14 +135,14 @@ impl TaskStore for GatedReleaseStore {
         self.inner.acquire_owner()
     }
     fn release_owner<'a>(&'a self, epoch: OwnerEpoch) -> TaskFuture<'a, Result<(), StoreError>> {
-        if self.panic_on_construction.swap(false, Ordering::AcqRel) {
+        if self.panic_on_construction.fetch_clear() {
             self.panic_observed.notify_one();
             panic!("injected cleanup future construction panic");
         }
         Box::pin(async move {
             self.attempts.lock().expect("attempts lock").push(epoch);
             self.attempt_observed.notify_one();
-            if self.first_release.swap(false, Ordering::AcqRel) {
+            if self.first_release.fetch_clear() {
                 self.entered.notify_one();
                 let permit = self
                     .resume
@@ -153,17 +151,11 @@ impl TaskStore for GatedReleaseStore {
                     .map_err(|error| StoreError::Failure(error.to_string()))?;
                 permit.forget();
             }
-            if self
-                .failures_remaining
-                .fetch_update(Ordering::AcqRel, Ordering::Acquire, |remaining| {
-                    remaining.checked_sub(1)
-                })
-                .is_ok()
-            {
+            if self.failures_remaining.try_fetch_dec().is_ok() {
                 self.failure_observed.notify_one();
                 return Err(StoreError::Failure("transient release failure".into()));
             }
-            if self.gate_retry.swap(false, Ordering::AcqRel) {
+            if self.gate_retry.fetch_clear() {
                 self.retry_entered.notify_one();
                 let permit = self
                     .retry_resume
@@ -172,11 +164,11 @@ impl TaskStore for GatedReleaseStore {
                     .map_err(|error| StoreError::Failure(error.to_string()))?;
                 permit.forget();
             }
-            if self.panic_next_release.swap(false, Ordering::AcqRel) {
+            if self.panic_next_release.fetch_clear() {
                 self.panic_observed.notify_one();
                 panic!("injected cleanup panic");
             }
-            if self.unsupported_next_release.swap(false, Ordering::AcqRel) {
+            if self.unsupported_next_release.fetch_clear() {
                 self.terminal_observed.notify_one();
                 return Err(StoreError::UnsupportedCapability);
             }
@@ -191,9 +183,9 @@ impl TaskStore for GatedReleaseStore {
 #[tokio::test]
 async fn test_drop_cleanup_retry_keeps_epoch_and_preserves_new_owner() {
     let store = Arc::new(GatedReleaseStore::new());
-    store.first_release.store(false, Ordering::Release);
-    store.failures_remaining.store(1, Ordering::Release);
-    store.gate_retry.store(true, Ordering::Release);
+    store.first_release.store(false);
+    store.failures_remaining.store(1);
+    store.gate_retry.store(true);
     let old_epoch = store.acquire_owner().await.expect("old owner acquired");
     let dyn_store: Arc<dyn TaskStore> = store.clone();
     drop(OwnerReleaseGuard::new(
@@ -272,8 +264,8 @@ async fn test_cancelled_release_future_still_releases_owner() {
 #[tokio::test]
 async fn test_failed_release_stays_armed_for_retry() {
     let store = Arc::new(GatedReleaseStore::new());
-    store.first_release.store(false, Ordering::Release);
-    store.failures_remaining.store(1, Ordering::Release);
+    store.first_release.store(false);
+    store.failures_remaining.store(1);
     let epoch = store.acquire_owner().await.expect("first owner acquired");
     let dyn_store: Arc<dyn TaskStore> = store.clone();
     let mut guard = OwnerReleaseGuard::new(
@@ -297,7 +289,7 @@ async fn test_failed_release_stays_armed_for_retry() {
 #[tokio::test]
 async fn test_successful_release_disarms_guard_for_later_calls_and_drop() {
     let store = Arc::new(GatedReleaseStore::new());
-    store.first_release.store(false, Ordering::Release);
+    store.first_release.store(false);
     let epoch = store.acquire_owner().await.expect("first owner acquired");
     let dyn_store: Arc<dyn TaskStore> = store.clone();
     let mut guard = OwnerReleaseGuard::new(
@@ -320,9 +312,9 @@ async fn test_successful_release_disarms_guard_for_later_calls_and_drop() {
 async fn test_failure_backoff_does_not_block_other_cleanup() {
     let worker = OwnerReleaseWorker::shared().expect("cleanup worker starts");
     let blocked = Arc::new(GatedReleaseStore::new());
-    blocked.first_release.store(false, Ordering::Release);
-    blocked.failures_remaining.store(1, Ordering::Release);
-    blocked.gate_retry.store(true, Ordering::Release);
+    blocked.first_release.store(false);
+    blocked.failures_remaining.store(1);
+    blocked.gate_retry.store(true);
     let blocked_epoch = blocked.acquire_owner().await.expect("blocked owner acquired");
     let blocked_store: Arc<dyn TaskStore> = blocked.clone();
     let blocked_guard = OwnerReleaseGuard::new(blocked_store, blocked_epoch, worker.clone());
@@ -335,7 +327,7 @@ async fn test_failure_backoff_does_not_block_other_cleanup() {
         .is_ok();
 
     let other = Arc::new(GatedReleaseStore::new());
-    other.first_release.store(false, Ordering::Release);
+    other.first_release.store(false);
     let other_epoch = other.acquire_owner().await.expect("other owner acquired");
     let other_store: Arc<dyn TaskStore> = other.clone();
     drop(OwnerReleaseGuard::new(other_store, other_epoch, worker));
@@ -362,8 +354,8 @@ async fn test_failure_backoff_does_not_block_other_cleanup() {
 #[tokio::test]
 async fn test_drop_cleanup_retries_store_failure_until_owner_is_released() {
     let store = Arc::new(GatedReleaseStore::new());
-    store.first_release.store(false, Ordering::Release);
-    store.failures_remaining.store(2, Ordering::Release);
+    store.first_release.store(false);
+    store.failures_remaining.store(2);
     let epoch = store.acquire_owner().await.expect("owner acquired");
     let dyn_store: Arc<dyn TaskStore> = store.clone();
     drop(OwnerReleaseGuard::new(
@@ -377,7 +369,7 @@ async fn test_drop_cleanup_retries_store_failure_until_owner_is_released() {
             .await
             .expect("cleanup worker attempts the injected failure");
         assert!(matches!(store.acquire_owner().await, Err(StoreError::OwnerConflict)));
-        assert_eq!(store.failures_remaining.load(Ordering::Acquire), 2 - attempt);
+        assert_eq!(store.failures_remaining.load(), 2 - attempt);
     }
     tokio::time::timeout(Duration::from_secs(2), store.release_finished.notified())
         .await
@@ -397,7 +389,7 @@ async fn test_drop_cleanup_retries_store_failure_until_owner_is_released() {
         .expect("replacement owner released");
 
     let other = Arc::new(GatedReleaseStore::new());
-    other.first_release.store(false, Ordering::Release);
+    other.first_release.store(false);
     let other_epoch = other.acquire_owner().await.expect("worker remains available");
     let other_store: Arc<dyn TaskStore> = other.clone();
     drop(OwnerReleaseGuard::new(
@@ -419,8 +411,8 @@ async fn test_drop_cleanup_retries_store_failure_until_owner_is_released() {
 #[tokio::test]
 async fn test_drop_cleanup_contains_store_panic() {
     let store = Arc::new(GatedReleaseStore::new());
-    store.first_release.store(false, Ordering::Release);
-    store.panic_next_release.store(true, Ordering::Release);
+    store.first_release.store(false);
+    store.panic_next_release.store(true);
     let epoch = store.acquire_owner().await.expect("owner acquired");
     let dyn_store: Arc<dyn TaskStore> = store.clone();
     drop(OwnerReleaseGuard::new(
@@ -443,7 +435,7 @@ async fn test_drop_cleanup_contains_store_panic() {
         .expect("test releases the owner left after the injected panic");
 
     let other = Arc::new(GatedReleaseStore::new());
-    other.first_release.store(false, Ordering::Release);
+    other.first_release.store(false);
     let other_epoch = other.acquire_owner().await.expect("worker remains available");
     let other_store: Arc<dyn TaskStore> = other.clone();
     drop(OwnerReleaseGuard::new(
@@ -465,8 +457,8 @@ async fn test_drop_cleanup_contains_store_panic() {
 #[tokio::test]
 async fn test_drop_cleanup_stops_after_unsupported_capability() {
     let store = Arc::new(GatedReleaseStore::new());
-    store.first_release.store(false, Ordering::Release);
-    store.unsupported_next_release.store(true, Ordering::Release);
+    store.first_release.store(false);
+    store.unsupported_next_release.store(true);
     let epoch = store.acquire_owner().await.expect("owner acquired");
     let dyn_store: Arc<dyn TaskStore> = store.clone();
     drop(OwnerReleaseGuard::new(
@@ -490,8 +482,8 @@ async fn test_drop_cleanup_stops_after_unsupported_capability() {
 #[tokio::test]
 async fn test_drop_cleanup_contains_store_future_construction_panic() {
     let store = Arc::new(GatedReleaseStore::new());
-    store.first_release.store(false, Ordering::Release);
-    store.panic_on_construction.store(true, Ordering::Release);
+    store.first_release.store(false);
+    store.panic_on_construction.store(true);
     let epoch = store.acquire_owner().await.expect("owner acquired");
     let dyn_store: Arc<dyn TaskStore> = store.clone();
     drop(OwnerReleaseGuard::new(

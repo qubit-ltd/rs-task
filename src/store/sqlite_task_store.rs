@@ -11,6 +11,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use parking_lot::Mutex;
+use qubit_atomic::Atomic;
 use qubit_id::Id;
 use rusqlite::Connection;
 use rusqlite::Error;
@@ -110,7 +111,7 @@ pub struct SqliteTaskStore {
     /// Reusable VM budget callback state for bounded ready-queue scans.
     ready_query_budget: Arc<internal::ReadyQuery>,
     /// Controls whether accepted lifecycle changes create outbox snapshots.
-    outbox_enabled: Arc<std::sync::atomic::AtomicBool>,
+    outbox_enabled: Arc<Atomic<bool>>,
     /// Tracks blocking worker overlap in unit tests.
     #[cfg(test)]
     worker_counts: Arc<WorkerCounts>,
@@ -161,7 +162,7 @@ impl SqliteTaskStore {
             })),
             operation_slot: Arc::new(sync::Semaphore::new(1)),
             ready_query_budget: Arc::new(ready_query_budget),
-            outbox_enabled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            outbox_enabled: Arc::new(Atomic::<bool>::new(false)),
             #[cfg(test)]
             worker_counts: Arc::new(WorkerCounts::default()),
         })
@@ -201,7 +202,7 @@ impl SqliteTaskStore {
     pub(super) fn enable_outbox(&self) -> TaskFuture<'_, Result<(), StoreError>> {
         let enabled = Arc::clone(&self.outbox_enabled);
         self.run_outbox(move |_| {
-            enabled.store(true, std::sync::atomic::Ordering::Release);
+            enabled.store(true);
             Ok(())
         })
     }
@@ -655,14 +656,7 @@ impl super::TaskStore for SqliteTaskStore {
         request: StoredTaskRequest,
     ) -> TaskFuture<'a, Result<AcceptOutcome, StoreError>> {
         let outbox_enabled = Arc::clone(&self.outbox_enabled);
-        self.run_write(move |connection| {
-            accept_encoded(
-                connection,
-                id,
-                request,
-                outbox_enabled.load(std::sync::atomic::Ordering::Acquire),
-            )
-        })
+        self.run_write(move |connection| accept_encoded(connection, id, request, outbox_enabled.load()))
     }
 
     /// Loads an encoded typed task without decoding its application payload.
@@ -739,13 +733,7 @@ impl super::TaskStore for SqliteTaskStore {
     /// cannot start, or persistence fails.
     fn start_encoded<'a>(&'a self, command: StartCommand) -> TaskFuture<'a, Result<TaskSummary, StoreError>> {
         let outbox_enabled = Arc::clone(&self.outbox_enabled);
-        self.run_write(move |connection| {
-            start_encoded(
-                connection,
-                command,
-                outbox_enabled.load(std::sync::atomic::Ordering::Acquire),
-            )
-        })
+        self.run_write(move |connection| start_encoded(connection, command, outbox_enabled.load()))
     }
 
     /// Applies a typed lifecycle transition atomically.
@@ -764,13 +752,7 @@ impl super::TaskStore for SqliteTaskStore {
     /// persistence fails.
     fn transition_encoded<'a>(&'a self, command: TransitionCommand) -> TaskFuture<'a, Result<TaskSummary, StoreError>> {
         let outbox_enabled = Arc::clone(&self.outbox_enabled);
-        self.run_write(move |connection| {
-            transition_encoded(
-                connection,
-                command,
-                outbox_enabled.load(std::sync::atomic::Ordering::Acquire),
-            )
-        })
+        self.run_write(move |connection| transition_encoded(connection, command, outbox_enabled.load()))
     }
 
     /// Persists a progress snapshot for the matching running attempt.
@@ -975,7 +957,7 @@ impl super::TaskStore for SqliteTaskStore {
             }
             let file = owner_state.lock_file.take().ok_or(StoreError::OwnerConflict)?;
             owner_state.epoch = None;
-            outbox_enabled.store(false, std::sync::atomic::Ordering::Release);
+            outbox_enabled.store(false);
             file.unlock().map_err(failure)
         })
     }
@@ -1081,7 +1063,6 @@ impl super::TaskStore for SqliteTaskStore {
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
-    use std::sync::atomic::Ordering;
     use std::time::Duration;
 
     use futures::poll;
@@ -1174,7 +1155,7 @@ mod tests {
                 .await
                 .expect("all waiting operations reach their permit wait");
         }
-        let peak = store.worker_counts.peak.load(std::sync::atomic::Ordering::Acquire);
+        let peak = store.worker_counts.peak.load();
         release_sender.send(()).expect("first operation is still waiting");
         first
             .await
@@ -1234,7 +1215,7 @@ mod tests {
             .await
             .expect("blocking write enters its transaction")
             .expect("transaction entry signal");
-        assert_eq!(store.worker_counts.active.load(Ordering::Acquire), 1);
+        assert_eq!(store.worker_counts.active.load(), 1);
         assert_eq!(store.operation_slot.available_permits(), 0);
         let observer = Connection::open(&path).expect("independent SQLite reader opens");
         let uncommitted: i64 = observer
@@ -1244,7 +1225,7 @@ mod tests {
 
         caller.abort();
         assert!(caller.await.expect_err("caller is cancelled").is_cancelled());
-        assert_eq!(store.worker_counts.active.load(Ordering::Acquire), 1);
+        assert_eq!(store.worker_counts.active.load(), 1);
         {
             let release = store.release_owner(epoch);
             pin!(release);
@@ -1252,7 +1233,7 @@ mod tests {
                 poll!(release.as_mut()).is_pending(),
                 "owner release must wait for the cancelled caller's worker"
             );
-            assert_eq!(store.worker_counts.active.load(Ordering::Acquire), 1);
+            assert_eq!(store.worker_counts.active.load(), 1);
             assert!(
                 matches!(SqliteTaskStore::open(&path), Err(StoreError::OwnerConflict)),
                 "OS ownership remains fenced"
@@ -1268,7 +1249,7 @@ mod tests {
                 .expect("owner release finishes after the worker")
                 .expect("owner release succeeds");
         }
-        assert_eq!(store.worker_counts.active.load(Ordering::Acquire), 0);
+        assert_eq!(store.worker_counts.active.load(), 0);
         assert_eq!(store.operation_slot.available_permits(), 1);
         let committed: i64 = observer
             .query_row("SELECT COUNT(*) FROM barrier_probe", [], |row| row.get(0))

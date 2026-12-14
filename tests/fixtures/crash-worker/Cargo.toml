@@ -7,6 +7,7 @@ publish = false
 [workspace]
 
 [dependencies]
+qubit-atomic = { version = "^0.19", path = "../../../../rs-atomic" }
 qubit-task = { path = "../../../", default-features = false, features = ["sqlite"] , version = "^0.12" }
 qubit-codec = { version = "^0.17" }
 qubit-id = { version = "^0.7" }

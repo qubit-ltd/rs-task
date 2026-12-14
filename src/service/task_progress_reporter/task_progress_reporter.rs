@@ -132,12 +132,12 @@ fn unix_time_ms() -> u64 {
 mod tests {
     use std::num::NonZeroUsize;
     use std::sync::Arc;
-    use std::sync::atomic::AtomicBool;
     #[cfg(feature = "sqlite")]
     use std::time::SystemTime;
     #[cfg(feature = "sqlite")]
     use std::time::UNIX_EPOCH;
 
+    use qubit_atomic::Atomic;
     use qubit_progress::AsyncProgress;
     use qubit_progress::Metric;
     use qubit_progress::MetricDelta;
@@ -164,9 +164,9 @@ mod tests {
     /// Blocks a progress write after the inner store has committed it.
     struct CommitGateStore {
         inner: Arc<dyn TaskStore>,
-        armed: AtomicBool,
-        before_commit: AtomicBool,
-        fail_next: AtomicBool,
+        armed: Atomic<bool>,
+        before_commit: Atomic<bool>,
+        fail_next: Atomic<bool>,
         committed: tokio::sync::Notify,
         release: tokio::sync::Semaphore,
     }
@@ -175,16 +175,16 @@ mod tests {
         fn new(inner: Arc<dyn TaskStore>) -> Self {
             Self {
                 inner,
-                armed: AtomicBool::new(false),
-                before_commit: AtomicBool::new(false),
-                fail_next: AtomicBool::new(false),
+                armed: Atomic::<bool>::new(false),
+                before_commit: Atomic::<bool>::new(false),
+                fail_next: Atomic::<bool>::new(false),
                 committed: tokio::sync::Notify::new(),
                 release: tokio::sync::Semaphore::new(0),
             }
         }
 
         fn arm(&self) {
-            self.armed.store(true, std::sync::atomic::Ordering::Release);
+            self.armed.store(true);
         }
 
         fn release(&self) {
@@ -192,11 +192,11 @@ mod tests {
         }
 
         fn gate_before_commit(&self) {
-            self.before_commit.store(true, std::sync::atomic::Ordering::Release);
+            self.before_commit.store(true);
         }
 
         fn fail_next(&self) {
-            self.fail_next.store(true, std::sync::atomic::Ordering::Release);
+            self.fail_next.store(true);
         }
     }
 
@@ -241,19 +241,15 @@ mod tests {
             cmd: ProgressCommand,
         ) -> crate::store::TaskFuture<'a, Result<crate::model::typed::TaskSummary, StoreError>> {
             Box::pin(async move {
-                if self.fail_next.swap(false, std::sync::atomic::Ordering::AcqRel) {
+                if self.fail_next.fetch_clear() {
                     return Err(StoreError::Failure("injected progress failure".into()));
                 }
-                if self.before_commit.load(std::sync::atomic::Ordering::Acquire)
-                    && self.armed.swap(false, std::sync::atomic::Ordering::AcqRel)
-                {
+                if self.before_commit.load() && self.armed.fetch_clear() {
                     self.committed.notify_one();
                     self.release.acquire().await.expect("test gate remains open").forget();
                 }
                 let result = self.inner.update_progress(cmd).await;
-                if !self.before_commit.load(std::sync::atomic::Ordering::Acquire)
-                    && self.armed.swap(false, std::sync::atomic::Ordering::AcqRel)
-                {
+                if !self.before_commit.load() && self.armed.fetch_clear() {
                     self.committed.notify_one();
                     self.release.acquire().await.expect("test gate remains open").forget();
                 }

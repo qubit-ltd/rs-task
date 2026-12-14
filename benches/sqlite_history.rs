@@ -12,12 +12,10 @@ use std::num::NonZeroUsize;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 use std::time::Instant;
 
+use qubit_atomic::Atomic;
 use qubit_task::TaskExecutionServiceBuilder;
 use qubit_task::model::TaskCursor;
 use qubit_task::model::TaskQuery;
@@ -666,18 +664,18 @@ fn compare_ready_queries(connection: &mut Connection) -> Result<ReadyQueryCompar
             connection: &Connection,
             old_sql: &str,
             split_sql: &str,
-            progress_calls: &AtomicUsize,
-            active: &AtomicBool,
+            progress_calls: &Atomic<usize>,
+            active: &Atomic<bool>,
         ) -> Result<(bool, i32), rusqlite::Error> {
-            progress_calls.store(0, Ordering::Relaxed);
-            active.store(true, Ordering::Relaxed);
+            progress_calls.store_relaxed(0);
+            active.store_relaxed(true);
             let (attempt, mut vm_steps) = {
                 let mut old = connection.prepare_cached(old_sql)?;
                 let attempt = execute_rows(&mut old);
                 let vm_steps = old.reset_status(StatementStatus::VmStep);
                 (attempt, vm_steps)
             };
-            active.store(false, Ordering::Relaxed);
+            active.store_relaxed(false);
             let use_split = match attempt {
                 Ok(()) => false,
                 Err(rusqlite::Error::SqliteFailure(error, _)) if error.code == ErrorCode::OperationInterrupted => {
@@ -690,15 +688,13 @@ fn compare_ready_queries(connection: &mut Connection) -> Result<ReadyQueryCompar
             };
             Ok((use_split, vm_steps))
         }
-        let progress_calls = Arc::new(AtomicUsize::new(0));
-        let active = Arc::new(AtomicBool::new(false));
+        let progress_calls = Arc::new(Atomic::<usize>::new(0));
+        let active = Arc::new(Atomic::<bool>::new(false));
         let callback_calls = Arc::clone(&progress_calls);
         let callback_active = Arc::clone(&active);
         connection.progress_handler(
             1_000,
-            Some(move || {
-                callback_active.load(Ordering::Relaxed) && callback_calls.fetch_add(1, Ordering::Relaxed) + 1 >= 2
-            }),
+            Some(move || callback_active.load_relaxed() && callback_calls.relaxed().fetch_inc() + 1 >= 2),
         )?;
         for _ in 0..QUERY_WARMUPS {
             execute_once(connection, old_sql, split_sql, &progress_calls, &active)?;
@@ -875,11 +871,11 @@ fn measure_ready_cursor_pages(
             connection: &mut Connection,
             sql: &str,
             cursor: &(i64, String),
-            active: &AtomicBool,
-            calls: &AtomicUsize,
+            active: &Atomic<bool>,
+            calls: &Atomic<usize>,
         ) -> Result<BudgetAttempt, Box<dyn std::error::Error>> {
-            calls.store(0, Ordering::Relaxed);
-            active.store(true, Ordering::Relaxed);
+            calls.store_relaxed(0);
+            active.store_relaxed(true);
             let mut statement = connection.prepare_cached(sql)?;
             let rows = statement.query_map(
                 params![1_i64, Some(cursor.0), Some(cursor.1.clone()), PAGE_SIZE as i64 + 1],
@@ -887,16 +883,16 @@ fn measure_ready_cursor_pages(
             )?;
             let result = rows.collect::<Result<Vec<_>, _>>();
             let steps = statement.reset_status(StatementStatus::VmStep);
-            active.store(false, Ordering::Relaxed);
+            active.store_relaxed(false);
             Ok((result, steps))
         }
-        let callback_active = Arc::new(AtomicBool::new(false));
-        let callback_calls = Arc::new(AtomicUsize::new(0));
+        let callback_active = Arc::new(Atomic::<bool>::new(false));
+        let callback_calls = Arc::new(Atomic::<usize>::new(0));
         let active_ref = Arc::clone(&callback_active);
         let calls_ref = Arc::clone(&callback_calls);
         connection.progress_handler(
             1_000,
-            Some(move || active_ref.load(Ordering::Relaxed) && calls_ref.fetch_add(1, Ordering::Relaxed) + 1 >= 2),
+            Some(move || active_ref.load_relaxed() && calls_ref.relaxed().fetch_inc() + 1 >= 2),
         )?;
         let mut samples = Vec::with_capacity(QUERY_SAMPLES);
         let mut interrupted = false;

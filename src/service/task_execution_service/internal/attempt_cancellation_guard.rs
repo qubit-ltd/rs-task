@@ -60,8 +60,8 @@ impl Drop for AttemptCancellationGuard {
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
-    use std::sync::atomic::AtomicU64;
 
+    use qubit_atomic::Atomic;
     use qubit_codec::ValueBytesCodecRegistry;
     use qubit_id::Id;
     use qubit_id::IdGenerationError;
@@ -74,11 +74,11 @@ mod tests {
     use crate::service::TaskExecutionServiceBuilder;
     use crate::store::MemoryTaskStore;
 
-    struct TestIds(AtomicU64);
+    struct TestIds(Atomic<u64>);
 
     impl IdGenerator<Id, IdGenerationError> for TestIds {
         fn generate(&self) -> Result<Id, IdGenerationError> {
-            Ok(Id::new(self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed)))
+            Ok(Id::new(self.0.relaxed().fetch_inc()))
         }
     }
 
@@ -86,7 +86,7 @@ mod tests {
         let service = TaskExecutionServiceBuilder::new(
             Arc::new(MemoryTaskStore::new(4)),
             Arc::new(ValueBytesCodecRegistry::empty()),
-            Arc::new(TestIds(AtomicU64::new(1))),
+            Arc::new(TestIds(Atomic::<u64>::new(1))),
         )
         .build()
         .await

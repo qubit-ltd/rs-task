@@ -12,9 +12,8 @@
 
 use std::num::NonZeroU32;
 use std::sync::Arc;
-use std::sync::atomic::AtomicU64;
-use std::sync::atomic::Ordering;
 
+use qubit_atomic::Atomic;
 use qubit_codec::ValueBytesCodecDescriptor;
 use qubit_codec::ValueBytesCodecRegistration;
 use qubit_codec::ValueBytesCodecRegistry;
@@ -95,11 +94,11 @@ static JSON_CODEC: ValueBytesCodecRegistration = ValueCodecRegistration::new(
     ValueCodecRegistrationSource::new("example", "rs-task", "operation_task", 1),
 );
 
-struct SequentialIds(AtomicU64);
+struct SequentialIds(Atomic<u64>);
 
 impl IdGenerator for SequentialIds {
     fn generate(&self) -> Result<Id, IdGenerationError> {
-        Ok(Id::new(self.0.fetch_add(1, Ordering::Relaxed)))
+        Ok(Id::new(self.0.relaxed().fetch_inc()))
     }
 }
 
@@ -117,7 +116,7 @@ async fn fixture(
     let mut builder = TaskExecutionServiceBuilder::new(
         Arc::new(MemoryTaskStore::new(256)),
         codecs,
-        Arc::new(SequentialIds(AtomicU64::new(1))),
+        Arc::new(SequentialIds(Atomic::<u64>::new(1))),
     )
     .capacity(ResourceCapacity {
         cpu_slots: 1,
