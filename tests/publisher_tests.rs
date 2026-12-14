@@ -35,10 +35,9 @@ fn request() -> qubit_task::model::StoredTaskRequest {
     }
 }
 
+use qubit_atomic::Atomic;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicU8;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use futures::poll;
@@ -159,7 +158,7 @@ const BLOCKED_ACCEPTED: u8 = 9;
 
 /// A fixed-capability provider with controllable admission and fault outcomes.
 struct FakeSpi {
-    mode: AtomicU8,
+    mode: Atomic<u8>,
     ids: Mutex<Vec<String>>,
     state_versions: Mutex<Vec<u64>>,
     visibility: PublishVisibility,
@@ -231,7 +230,7 @@ impl AsyncEventBusSpi for FakeSpi {
                 .lock()
                 .expect("state versions")
                 .push(event.state_version);
-            let mode = self.mode.load(Ordering::Acquire);
+            let mode = self.mode.load();
             if mode == BLOCKED_ACCEPTED {
                 self.publish_entered.notify_one();
                 self.release_publish.notified().await;
@@ -307,7 +306,7 @@ fn bus_with_capabilities(
         PublishVisibility::Opaque
     };
     let spi = Arc::new(FakeSpi {
-        mode: AtomicU8::new(mode),
+        mode: Atomic::<u8>::new(mode),
         ids: Mutex::new(Vec::new()),
         state_versions: Mutex::new(Vec::new()),
         visibility,
@@ -440,7 +439,7 @@ async fn blocked_retry_service() -> (TaskExecutionService, Arc<FakeSpi>, Notific
     let (bus, spi) = bus(NOT_ACCEPTED_ERROR, true);
     let service = service(store, bus).await.expect("service");
     let failure = wait_for_notification_failure(&service).await;
-    spi.mode.store(BLOCKED_ACCEPTED, Ordering::Release);
+    spi.mode.store(BLOCKED_ACCEPTED);
     tokio::time::timeout(Duration::from_secs(2), spi.publish_entered.notified())
         .await
         .expect("retry entered the controlled provider");
@@ -551,7 +550,7 @@ async fn test_idempotent_submit_wakes_without_counting_lifecycle_write() {
         IdempotentPayload(42),
     );
     repeated_request.idempotency_key = Some("stable-publisher-key".into());
-    spi.mode.store(BLOCKED_ACCEPTED, Ordering::Release);
+    spi.mode.store(BLOCKED_ACCEPTED);
     let repeated = service.submit(repeated_request).await.expect("idempotent submission");
     let repeated_outbox_count = outbox_count();
     // Always leave a permit in case a faulty implementation started a publish
@@ -630,7 +629,7 @@ async fn test_rejected_and_uncertain_events_replay_with_stable_identity() {
         } else {
             OPAQUE_ACCEPTED
         };
-        spi.mode.store(accepted_mode, Ordering::Release);
+        spi.mode.store(accepted_mode);
         let second = service(store, bus).await.expect("restart");
         second.shutdown().await.expect("replayed");
         let ids = spi.ids.lock().expect("ids");
@@ -717,7 +716,7 @@ async fn test_service_cancellation_persists_snapshot_before_publication() {
     assert_eq!(events.len(), 1, "enabling notifications does not backfill old history");
     assert_eq!(events[0].state_version, 2);
     assert!(events[0].event_json.contains("Cancelled"));
-    spi.mode.store(OPAQUE_ACCEPTED, Ordering::Release);
+    spi.mode.store(OPAQUE_ACCEPTED);
     service.shutdown().await.expect("drain cancellation event");
 }
 
@@ -932,7 +931,7 @@ async fn test_notification_failure_is_cleared_after_a_temporary_provider_failure
     .expect("provider failure is diagnosed");
     assert_eq!(failure.event_id, "task:42:0");
 
-    spi.mode.store(ACCEPTED, Ordering::Release);
+    spi.mode.store(ACCEPTED);
     tokio::time::timeout(Duration::from_secs(3), async {
         loop {
             if service.notification_failure().is_none() && service.notification_stats().published == 3 {
@@ -988,7 +987,7 @@ async fn test_accepted_quarantine_command_is_revalidated_before_shutdown_finishe
         poll!(shutdown.as_mut()).is_pending(),
         "shutdown waits for the publisher worker"
     );
-    spi.mode.store(ACCEPTED, Ordering::Release);
+    spi.mode.store(ACCEPTED);
     spi.release_publish.notify_one();
 
     assert!(matches!(
@@ -1011,7 +1010,7 @@ async fn test_cancelling_quarantine_waiter_does_not_cancel_accepted_command() {
             "command is accepted and waits behind publish"
         );
     }
-    spi.mode.store(ACCEPTED, Ordering::Release);
+    spi.mode.store(ACCEPTED);
     spi.release_publish.notify_one();
 
     tokio::time::timeout(Duration::from_secs(3), async {

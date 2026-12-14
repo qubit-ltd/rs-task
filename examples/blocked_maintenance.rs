@@ -7,9 +7,8 @@
 // =============================================================================
 //! Queries task summaries by category with the typed cursor contract.
 
+use qubit_atomic::Atomic;
 use std::sync::Arc;
-use std::sync::atomic::AtomicU64;
-use std::sync::atomic::Ordering;
 
 use qubit_codec::ValueBytesCodecRegistry;
 use qubit_id::Id;
@@ -50,11 +49,11 @@ async fn resume_after_repair(service: &TaskExecutionService, id: TaskId) -> Resu
 }
 
 /// Generates predictable IDs for the in-memory task service in this example.
-struct SequentialIds(AtomicU64);
+struct SequentialIds(Atomic<u64>);
 
 impl IdGenerator for SequentialIds {
     fn generate(&self) -> Result<Id, IdGenerationError> {
-        Ok(Id::new(self.0.fetch_add(1, Ordering::Relaxed)))
+        Ok(Id::new(self.0.relaxed().fetch_inc()))
     }
 }
 
@@ -64,7 +63,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let service = TaskExecutionServiceBuilder::new(
             Arc::new(MemoryTaskStore::new(256)),
             Arc::new(ValueBytesCodecRegistry::empty()),
-            Arc::new(SequentialIds(AtomicU64::new(1))),
+            Arc::new(SequentialIds(Atomic::<u64>::new(1))),
         )
         .build()
         .await?;

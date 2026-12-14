@@ -7,10 +7,8 @@
 // =============================================================================
 #![cfg(feature = "sqlite")]
 
+use qubit_atomic::Atomic;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::AtomicU64;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use qubit_codec::ValueBytesCodecDescriptor;
@@ -76,10 +74,10 @@ static CODEC: ValueBytesCodecRegistration = ValueBytesCodecRegistration::new(
     ),
 );
 
-struct Ids(AtomicU64);
+struct Ids(Atomic<u64>);
 impl IdGenerator for Ids {
     fn generate(&self) -> Result<Id, IdGenerationError> {
-        Ok(Id::new(self.0.fetch_add(1, Ordering::Relaxed)))
+        Ok(Id::new(self.0.relaxed().fetch_inc()))
     }
 }
 
@@ -87,15 +85,15 @@ struct GateStore {
     inner: Arc<SqliteTaskStore>,
     cancelled: Notify,
     release: Notify,
-    owner_released: AtomicBool,
-    gate_used: AtomicBool,
-    conflict_next_cancel: AtomicBool,
+    owner_released: Atomic<bool>,
+    gate_used: Atomic<bool>,
+    conflict_next_cancel: Atomic<bool>,
     block_before_commit: bool,
-    cancel_committed: AtomicBool,
-    panic_next_cancel: AtomicBool,
-    empty_scan_count: AtomicU64,
-    requeue_gate_target: AtomicU64,
-    requeue_gate_used: AtomicBool,
+    cancel_committed: Atomic<bool>,
+    panic_next_cancel: Atomic<bool>,
+    empty_scan_count: Atomic<u64>,
+    requeue_gate_target: Atomic<u64>,
+    requeue_gate_used: Atomic<bool>,
 }
 
 struct OpenGateOnDrop(Arc<GateStore>);
@@ -119,7 +117,7 @@ impl TaskStore for GateStore {
         Box::pin(async move {
             let page = self.inner.list_ready_queued(after, limit, now_ms).await?;
             if page.records.is_empty() {
-                self.empty_scan_count.fetch_add(1, Ordering::AcqRel);
+                self.empty_scan_count.fetch_inc();
             }
             Ok(page)
         })
@@ -131,7 +129,7 @@ impl TaskStore for GateStore {
         Box::pin(async move {
             let is_cancel_transition = command.state == TaskState::Cancelled
                 || (command.state == TaskState::Running && command.cancel_requested);
-            if is_cancel_transition && self.panic_next_cancel.swap(false, Ordering::AcqRel) {
+            if is_cancel_transition && self.panic_next_cancel.fetch_clear() {
                 if self.block_before_commit {
                     self.cancelled.notify_one();
                     self.release.notified().await;
@@ -140,26 +138,26 @@ impl TaskStore for GateStore {
             }
             if command.state == TaskState::Running
                 && command.cancel_requested
-                && self.conflict_next_cancel.swap(false, Ordering::AcqRel)
+                && self.conflict_next_cancel.fetch_clear()
             {
                 return Err(StoreError::Conflict);
             }
-            let is_cancelled = is_cancel_transition && !self.gate_used.swap(true, Ordering::AcqRel);
+            let is_cancelled = is_cancel_transition && !self.gate_used.fetch_set();
             if is_cancelled && self.block_before_commit {
                 self.cancelled.notify_one();
                 self.release.notified().await;
             }
             let is_gated_requeue = command.state == TaskState::Queued
-                && command.id.into_id().value() == self.requeue_gate_target.load(Ordering::Acquire);
+                && command.id.into_id().value() == self.requeue_gate_target.load();
             let result = self.inner.transition_encoded(command).await;
             if is_cancelled && result.is_ok() {
-                self.cancel_committed.store(true, Ordering::Release);
+                self.cancel_committed.store(true);
             }
             if is_cancelled && !self.block_before_commit && result.is_ok() {
                 self.cancelled.notify_one();
                 self.release.notified().await;
             }
-            if is_gated_requeue && result.is_ok() && !self.requeue_gate_used.swap(true, Ordering::AcqRel) {
+            if is_gated_requeue && result.is_ok() && !self.requeue_gate_used.fetch_set() {
                 self.cancelled.notify_one();
                 self.release.notified().await;
             }
@@ -172,7 +170,7 @@ impl TaskStore for GateStore {
     ) -> TaskFuture<'a, Result<(), qubit_task::store::StoreError>> {
         Box::pin(async move {
             self.inner.release_owner(epoch).await?;
-            self.owner_released.store(true, Ordering::Release);
+            self.owner_released.store(true);
             Ok(())
         })
     }
@@ -190,19 +188,19 @@ async fn test_blocked_task_cancel_write_keeps_store_owner_until_cas_returns() {
         inner: sqlite.clone(),
         cancelled: Notify::new(),
         release: Notify::new(),
-        owner_released: AtomicBool::new(false),
-        gate_used: AtomicBool::new(false),
-        conflict_next_cancel: AtomicBool::new(false),
+        owner_released: Atomic::<bool>::new(false),
+        gate_used: Atomic::<bool>::new(false),
+        conflict_next_cancel: Atomic::<bool>::new(false),
         block_before_commit: true,
-        cancel_committed: AtomicBool::new(false),
-        panic_next_cancel: AtomicBool::new(false),
-        empty_scan_count: AtomicU64::new(0),
-        requeue_gate_target: AtomicU64::new(0),
-        requeue_gate_used: AtomicBool::new(false),
+        cancel_committed: Atomic::<bool>::new(false),
+        panic_next_cancel: Atomic::<bool>::new(false),
+        empty_scan_count: Atomic::<u64>::new(0),
+        requeue_gate_target: Atomic::<u64>::new(0),
+        requeue_gate_used: Atomic::<bool>::new(false),
     });
     let _gate_cleanup = OpenGateOnDrop(Arc::clone(&gate));
     let registry = Arc::new(ValueBytesCodecRegistry::from_registrations([&CODEC]).unwrap());
-    let ids = Arc::new(Ids(AtomicU64::new(7)));
+    let ids = Arc::new(Ids(Atomic::<u64>::new(7)));
     // No handler is registered, so the accepted task becomes Blocked.
     let service = TaskExecutionServiceBuilder::new(gate.clone(), registry, ids)
         .build()
@@ -251,7 +249,7 @@ async fn test_blocked_task_cancel_write_keeps_store_owner_until_cas_returns() {
         "shutdown waits for the in-flight cancellation write"
     );
     assert!(
-        !gate.owner_released.load(Ordering::Acquire),
+        !gate.owner_released.load(),
         "shutdown must not release ownership while the cancellation CAS is held"
     );
     gate.release.notify_one();
@@ -259,8 +257,8 @@ async fn test_blocked_task_cancel_write_keeps_store_owner_until_cas_returns() {
         .await
         .unwrap()
         .unwrap();
-    assert!(gate.cancel_committed.load(Ordering::Acquire));
-    assert!(gate.owner_released.load(Ordering::Acquire));
+    assert!(gate.cancel_committed.load());
+    assert!(gate.owner_released.load());
     drop(service);
     drop(gate);
     drop(sqlite);
@@ -275,19 +273,19 @@ async fn test_committed_running_cancel_survives_caller_abort_and_reaches_handler
         inner: sqlite.clone(),
         cancelled: Notify::new(),
         release: Notify::new(),
-        owner_released: AtomicBool::new(false),
-        gate_used: AtomicBool::new(false),
-        conflict_next_cancel: AtomicBool::new(true),
+        owner_released: Atomic::<bool>::new(false),
+        gate_used: Atomic::<bool>::new(false),
+        conflict_next_cancel: Atomic::<bool>::new(true),
         block_before_commit: false,
-        cancel_committed: AtomicBool::new(false),
-        panic_next_cancel: AtomicBool::new(false),
-        empty_scan_count: AtomicU64::new(0),
-        requeue_gate_target: AtomicU64::new(0),
-        requeue_gate_used: AtomicBool::new(false),
+        cancel_committed: Atomic::<bool>::new(false),
+        panic_next_cancel: Atomic::<bool>::new(false),
+        empty_scan_count: Atomic::<u64>::new(0),
+        requeue_gate_target: Atomic::<u64>::new(0),
+        requeue_gate_used: Atomic::<bool>::new(false),
     });
     let _gate_cleanup = OpenGateOnDrop(Arc::clone(&gate));
     let registry = Arc::new(ValueBytesCodecRegistry::from_registrations([&CODEC]).unwrap());
-    let mut builder = TaskExecutionServiceBuilder::new(gate.clone(), registry, Arc::new(Ids(AtomicU64::new(17))));
+    let mut builder = TaskExecutionServiceBuilder::new(gate.clone(), registry, Arc::new(Ids(Atomic::<u64>::new(17))));
     let handler_started = Arc::new(Notify::new());
     let handler_observed_cancel = Arc::clone(&handler_started);
     let handler_cancelled = Arc::new(Notify::new());
@@ -376,19 +374,19 @@ async fn test_cancellation_store_panic_is_latched_and_propagated() {
         inner: sqlite.clone(),
         cancelled: Notify::new(),
         release: Notify::new(),
-        owner_released: AtomicBool::new(false),
-        gate_used: AtomicBool::new(false),
-        conflict_next_cancel: AtomicBool::new(false),
+        owner_released: Atomic::<bool>::new(false),
+        gate_used: Atomic::<bool>::new(false),
+        conflict_next_cancel: Atomic::<bool>::new(false),
         block_before_commit: false,
-        cancel_committed: AtomicBool::new(false),
-        panic_next_cancel: AtomicBool::new(true),
-        empty_scan_count: AtomicU64::new(0),
-        requeue_gate_target: AtomicU64::new(0),
-        requeue_gate_used: AtomicBool::new(false),
+        cancel_committed: Atomic::<bool>::new(false),
+        panic_next_cancel: Atomic::<bool>::new(true),
+        empty_scan_count: Atomic::<u64>::new(0),
+        requeue_gate_target: Atomic::<u64>::new(0),
+        requeue_gate_used: Atomic::<bool>::new(false),
     });
     let _gate_cleanup = OpenGateOnDrop(Arc::clone(&gate));
     let registry = Arc::new(ValueBytesCodecRegistry::from_registrations([&CODEC]).unwrap());
-    let service = TaskExecutionServiceBuilder::new(gate.clone(), registry, Arc::new(Ids(AtomicU64::new(27))))
+    let service = TaskExecutionServiceBuilder::new(gate.clone(), registry, Arc::new(Ids(Atomic::<u64>::new(27))))
         .build()
         .await
         .unwrap();
@@ -443,19 +441,19 @@ async fn test_detached_cancellation_worker_panic_is_latched_after_caller_abort()
         inner: sqlite.clone(),
         cancelled: Notify::new(),
         release: Notify::new(),
-        owner_released: AtomicBool::new(false),
-        gate_used: AtomicBool::new(false),
-        conflict_next_cancel: AtomicBool::new(false),
+        owner_released: Atomic::<bool>::new(false),
+        gate_used: Atomic::<bool>::new(false),
+        conflict_next_cancel: Atomic::<bool>::new(false),
         block_before_commit: true,
-        cancel_committed: AtomicBool::new(false),
-        panic_next_cancel: AtomicBool::new(true),
-        empty_scan_count: AtomicU64::new(0),
-        requeue_gate_target: AtomicU64::new(0),
-        requeue_gate_used: AtomicBool::new(false),
+        cancel_committed: Atomic::<bool>::new(false),
+        panic_next_cancel: Atomic::<bool>::new(true),
+        empty_scan_count: Atomic::<u64>::new(0),
+        requeue_gate_target: Atomic::<u64>::new(0),
+        requeue_gate_used: Atomic::<bool>::new(false),
     });
     let _gate_cleanup = OpenGateOnDrop(Arc::clone(&gate));
     let registry = Arc::new(ValueBytesCodecRegistry::from_registrations([&CODEC]).unwrap());
-    let service = TaskExecutionServiceBuilder::new(gate.clone(), registry, Arc::new(Ids(AtomicU64::new(37))))
+    let service = TaskExecutionServiceBuilder::new(gate.clone(), registry, Arc::new(Ids(Atomic::<u64>::new(37))))
         .build()
         .await
         .unwrap();
@@ -553,22 +551,22 @@ async fn test_resume_blocked_wakes_scheduler_after_empty_scan() {
         inner: sqlite.clone(),
         cancelled: Notify::new(),
         release: Notify::new(),
-        owner_released: AtomicBool::new(false),
-        gate_used: AtomicBool::new(false),
-        conflict_next_cancel: AtomicBool::new(false),
+        owner_released: Atomic::<bool>::new(false),
+        gate_used: Atomic::<bool>::new(false),
+        conflict_next_cancel: Atomic::<bool>::new(false),
         block_before_commit: false,
-        cancel_committed: AtomicBool::new(false),
-        panic_next_cancel: AtomicBool::new(false),
-        empty_scan_count: AtomicU64::new(0),
-        requeue_gate_target: AtomicU64::new(id.into_id().value()),
-        requeue_gate_used: AtomicBool::new(false),
+        cancel_committed: Atomic::<bool>::new(false),
+        panic_next_cancel: Atomic::<bool>::new(false),
+        empty_scan_count: Atomic::<u64>::new(0),
+        requeue_gate_target: Atomic::<u64>::new(id.into_id().value()),
+        requeue_gate_used: Atomic::<bool>::new(false),
     });
     let handler_started = Arc::new(Notify::new());
     let handler_signal = Arc::clone(&handler_started);
     let mut builder = TaskExecutionServiceBuilder::new(
         gate.clone(),
         Arc::new(ValueBytesCodecRegistry::from_registrations([&CODEC]).unwrap()),
-        Arc::new(Ids(AtomicU64::new(100))),
+        Arc::new(Ids(Atomic::<u64>::new(100))),
     );
     builder
         .register_handler_fn_with_options::<Payload, _, _>(
@@ -585,7 +583,7 @@ async fn test_resume_blocked_wakes_scheduler_after_empty_scan() {
         .expect("handler registers");
     let service = builder.build().await.expect("service starts");
     tokio::time::timeout(Duration::from_secs(3), async {
-        while gate.empty_scan_count.load(Ordering::Acquire) == 0 {
+        while gate.empty_scan_count.load() == 0 {
             tokio::task::yield_now().await;
         }
     })

@@ -10,12 +10,11 @@
 //! The `handler_tests` integration-test target includes this module through
 //! its `handler` module.
 
+use qubit_atomic::Atomic;
 use std::convert::Infallible;
 use std::io::Error as IoError;
 use std::io::ErrorKind;
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 
 use qubit_codec::ValueBytesCodecRegistry;
 use qubit_codec::ValueCodecExecutionError;
@@ -358,7 +357,7 @@ fn test_malformed_bytes_are_classified_as_a_codec_decode_error() {
 async fn test_external_cancellation_hook_is_registered_with_attempt_identity() {
     let descriptor = descriptor(vec![1]);
     let mut registry = TaskHandlerRegistry::new();
-    let observed = Arc::new(AtomicUsize::new(0));
+    let observed = Arc::new(Atomic::<usize>::new(0));
     let hook_observed = Arc::clone(&observed);
     registry
         .register_with_options::<Input, _>(
@@ -371,7 +370,7 @@ async fn test_external_cancellation_hook_is_registered_with_attempt_identity() {
                     async move {
                         assert_eq!(attempt.task_id(), TaskId::from_id(Id::new(42)));
                         assert_eq!(attempt.attempt(), 7);
-                        hook_observed.fetch_add(1, Ordering::AcqRel);
+                        hook_observed.fetch_inc();
                         Ok(())
                     }
                 }),
@@ -384,5 +383,5 @@ async fn test_external_cancellation_hook_is_registered_with_attempt_identity() {
         .unwrap()
         .await
         .unwrap();
-    assert_eq!(observed.load(Ordering::Acquire), 1);
+    assert_eq!(observed.load(), 1);
 }
