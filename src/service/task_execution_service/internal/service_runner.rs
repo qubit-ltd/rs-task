@@ -8,7 +8,8 @@
 use std::any::Any;
 use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
+
+use qubit_atomic::Atomic;
 
 use futures::FutureExt;
 use qubit_progress::AsyncReporter;
@@ -63,7 +64,7 @@ static EXTERNAL_CANCEL_SUCCESS_GATE: std::sync::OnceLock<parking_lot::Mutex<Opti
 
 #[cfg(test)]
 struct ExternalCancelSuccessGate {
-    pause_next: std::sync::atomic::AtomicBool,
+    pause_next: Atomic<bool>,
     reached: tokio::sync::Notify,
     release: tokio::sync::Notify,
     finish_handler: std::sync::Arc<tokio::sync::Notify>,
@@ -78,7 +79,7 @@ async fn external_cancel_success_gate(core: &std::sync::Arc<TypedServiceCore>) {
         .as_ref()
         .filter(|registration| registration.store_identity == store_identity)
         .map(|registration| std::sync::Arc::clone(&registration.gate));
-    if let Some(gate) = gate.filter(|gate| gate.pause_next.swap(false, Ordering::AcqRel)) {
+    if let Some(gate) = gate.filter(|gate| gate.pause_next.fetch_clear()) {
         gate.reached.notify_one();
         gate.finish_handler.notify_one();
         let _ = tokio::time::timeout(std::time::Duration::from_secs(5), gate.release.notified()).await;
@@ -87,7 +88,7 @@ async fn external_cancel_success_gate(core: &std::sync::Arc<TypedServiceCore>) {
 
 #[cfg(test)]
 struct SchedulerStopGate {
-    pause_next: std::sync::atomic::AtomicBool,
+    pause_next: Atomic<bool>,
     reached: tokio::sync::Notify,
     release: tokio::sync::Notify,
     shutdown_notified: tokio::sync::Notify,
@@ -102,7 +103,7 @@ async fn scheduler_stop_gate(core: &std::sync::Arc<TypedServiceCore>) {
         .as_ref()
         .filter(|registration| registration.store_identity == store_identity)
         .map(|registration| std::sync::Arc::clone(&registration.gate));
-    if let Some(gate) = gate.filter(|gate| gate.pause_next.swap(false, Ordering::AcqRel)) {
+    if let Some(gate) = gate.filter(|gate| gate.pause_next.fetch_clear()) {
         gate.reached.notify_one();
         gate.release.notified().await;
     }
@@ -132,7 +133,7 @@ fn scheduler_wait_completed(core: &std::sync::Arc<TypedServiceCore>) {
         .filter(|registration| registration.store_identity == store_identity)
         .map(|registration| std::sync::Arc::clone(&registration.gate));
     if let Some(gate) = gate {
-        gate.pause_next.store(true, Ordering::Release);
+        gate.pause_next.store(true);
     }
 }
 
@@ -572,7 +573,7 @@ impl ServiceRunner {
             {
                 // Model the old pre-registration stop check so the test gate
                 // stays between that check and waiter registration.
-                if self.core.shutting_down.load(Ordering::Acquire) || self.core.fault.lock().is_some() {
+                if self.core.shutting_down.load() || self.core.fault.lock().is_some() {
                     return;
                 }
                 scheduler_stop_gate(&self.core).await;
@@ -583,11 +584,11 @@ impl ServiceRunner {
             let notified = self.core.scheduler_changed.notified();
             tokio::pin!(notified);
             notified.as_mut().enable();
-            if self.core.shutting_down.load(Ordering::Acquire) || self.core.fault.lock().is_some() {
+            if self.core.shutting_down.load() || self.core.fault.lock().is_some() {
                 return;
             }
             let scan_now_ms = now_ms();
-            if self.core.in_flight.load(Ordering::Acquire) < self.core.max_running_tasks {
+            if self.core.in_flight.load() < self.core.max_running_tasks {
                 match self.scan_ready_pages(scan_now_ms, &mut fairness).await {
                     Ok(true) => {
                         fairness = ResourceFairness::default();
@@ -600,7 +601,7 @@ impl ServiceRunner {
                     }
                 }
             }
-            if self.core.shutting_down.load(Ordering::Acquire) || self.core.fault.lock().is_some() {
+            if self.core.shutting_down.load() || self.core.fault.lock().is_some() {
                 return;
             }
             let retry_at = match self.core.store.next_retry_deadline(scan_now_ms).await {
@@ -610,7 +611,7 @@ impl ServiceRunner {
                     return;
                 }
             };
-            if self.core.shutting_down.load(Ordering::Acquire) || self.core.fault.lock().is_some() {
+            if self.core.shutting_down.load() || self.core.fault.lock().is_some() {
                 return;
             }
             if let Some(retry_at) = retry_at {
@@ -721,7 +722,7 @@ impl ServiceRunner {
             let notified = self.core.shutdown_changed.notified();
             tokio::pin!(notified);
             notified.as_mut().enable();
-            if self.core.shutting_down.load(Ordering::Acquire) {
+            if self.core.shutting_down.load() {
                 break;
             }
             notified.await;
@@ -739,7 +740,7 @@ impl ServiceRunner {
             let notified = self.core.scheduler_stopped_changed.notified();
             tokio::pin!(notified);
             notified.as_mut().enable();
-            if self.core.scheduler_stopped.load(Ordering::Acquire) {
+            if self.core.scheduler_stopped.load() {
                 break;
             }
             notified.await;
@@ -752,7 +753,7 @@ impl ServiceRunner {
             let notified = self.core.in_flight_changed.notified();
             tokio::pin!(notified);
             notified.as_mut().enable();
-            if self.core.in_flight.load(Ordering::Acquire) == 0 {
+            if self.core.in_flight.load() == 0 {
                 break;
             }
             notified.await;
@@ -785,7 +786,7 @@ impl ServiceRunner {
             let release_error = release.err().map(|error| error.to_string());
             let retryable = release_error.is_some();
             if !retryable {
-                self.core.owner_released.store(true, Ordering::Release);
+                self.core.owner_released.store(true);
             }
             let outcome = if let Some(fault) = self.core.fault.lock().clone() {
                 ShutdownOutcome::StoreUnavailable(fault)
@@ -819,7 +820,7 @@ impl ServiceRunner {
                 let notified = self.core.shutdown_changed.notified();
                 tokio::pin!(notified);
                 notified.as_mut().enable();
-                if self.core.public_gone.load(Ordering::Acquire) {
+                if self.core.public_gone.load() {
                     let armed_guard = self.core.owner_guard.lock().await.take();
                     drop(armed_guard);
                     return;
@@ -863,9 +864,9 @@ impl ServiceRunner {
         let mut saw_anchor = fairness.anchor.is_none();
         let mut completed_scan = false;
         loop {
-            if self.core.shutting_down.load(Ordering::Acquire)
+            if self.core.shutting_down.load()
                 || self.core.fault.lock().is_some()
-                || self.core.in_flight.load(Ordering::Acquire) >= self.core.max_running_tasks
+                || self.core.in_flight.load() >= self.core.max_running_tasks
             {
                 break;
             }
@@ -879,8 +880,8 @@ impl ServiceRunner {
                 )
                 .await?;
             for summary in &page.records {
-                if self.core.shutting_down.load(Ordering::Acquire)
-                    || self.core.in_flight.load(Ordering::Acquire) >= self.core.max_running_tasks
+                if self.core.shutting_down.load()
+                    || self.core.in_flight.load() >= self.core.max_running_tasks
                 {
                     break;
                 }
@@ -904,7 +905,7 @@ impl ServiceRunner {
                     continue;
                 }
                 let admission = self.core.admission.read().await;
-                if self.core.shutting_down.load(Ordering::Acquire) {
+                if self.core.shutting_down.load() {
                     drop(reservation);
                     break;
                 }
@@ -942,7 +943,7 @@ impl ServiceRunner {
                 }
                 #[cfg(feature = "event-bus")]
                 self.notify_notifications();
-                self.core.in_flight.fetch_add(1, Ordering::AcqRel);
+                self.core.in_flight.fetch_inc();
                 let service = self.clone();
                 let core = Arc::clone(&self.core);
                 let id = summary.id;
@@ -960,8 +961,8 @@ impl ServiceRunner {
                     }
                 });
             }
-            if self.core.shutting_down.load(Ordering::Acquire)
-                || self.core.in_flight.load(Ordering::Acquire) >= self.core.max_running_tasks
+            if self.core.shutting_down.load()
+                || self.core.in_flight.load() >= self.core.max_running_tasks
             {
                 break;
             }
@@ -1357,6 +1358,7 @@ impl ServiceRunner {
 
 #[cfg(test)]
 mod scheduler_shutdown_tests {
+    use qubit_atomic::Atomic;
     use qubit_codec::ValueBytesCodecRegistry;
     use qubit_id::Id;
     use qubit_id::IdGenerationError;
@@ -1391,7 +1393,7 @@ mod scheduler_shutdown_tests {
     #[tokio::test]
     async fn test_scheduler_shutdown_during_stop_check_registration_window_exits() {
         let gate = std::sync::Arc::new(SchedulerStopGate {
-            pause_next: std::sync::atomic::AtomicBool::new(false),
+            pause_next: Atomic::<bool>::new(false),
             reached: tokio::sync::Notify::new(),
             release: tokio::sync::Notify::new(),
             shutdown_notified: tokio::sync::Notify::new(),
@@ -1437,9 +1439,9 @@ mod scheduler_shutdown_tests {
 
 #[cfg(test)]
 mod external_cancel_race_tests {
+    use qubit_atomic::Atomic;
     use std::num::NonZeroUsize;
     use std::sync::Arc;
-    use std::sync::atomic::AtomicU64;
 
     use qubit_codec::ValueBytesCodecDescriptor;
     use qubit_codec::ValueBytesCodecRegistry;
@@ -1471,8 +1473,8 @@ mod external_cancel_race_tests {
         inner: Arc<MemoryTaskStore>,
         entered: tokio::sync::Notify,
         release: Arc<tokio::sync::Notify>,
-        panic_next: std::sync::atomic::AtomicBool,
-        conflict_next: std::sync::atomic::AtomicBool,
+        panic_next: Atomic<bool>,
+        conflict_next: Atomic<bool>,
     }
 
     struct ReleaseCancellationGates {
@@ -1497,7 +1499,7 @@ mod external_cancel_race_tests {
             Box::pin(async move {
                 if command.state == TaskState::Running
                     && command.cancel_requested
-                    && self.panic_next.swap(false, std::sync::atomic::Ordering::AcqRel)
+                    && self.panic_next.fetch_clear()
                 {
                     self.entered.notify_one();
                     self.release.notified().await;
@@ -1505,7 +1507,7 @@ mod external_cancel_race_tests {
                 }
                 if command.state == TaskState::Running
                     && command.cancel_requested
-                    && self.conflict_next.swap(false, std::sync::atomic::Ordering::AcqRel)
+                    && self.conflict_next.fetch_clear()
                 {
                     self.entered.notify_one();
                     self.release.notified().await;
@@ -1551,11 +1553,11 @@ mod external_cancel_race_tests {
         ValueCodecRegistrationSource::new("qubit-task", "service_runner", "unit-test", 1),
     );
 
-    struct TestIds(AtomicU64);
+    struct TestIds(Atomic<u64>);
 
     impl IdGenerator<Id, IdGenerationError> for TestIds {
         fn generate(&self) -> Result<Id, IdGenerationError> {
-            Ok(Id::new(self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed)))
+            Ok(Id::new(self.0.relaxed().fetch_inc()))
         }
     }
 
@@ -1595,7 +1597,7 @@ mod external_cancel_race_tests {
         let store = Arc::new(MemoryTaskStore::new(8));
         let store_identity = Arc::as_ptr(&store) as usize;
         let gate = Arc::new(ExternalCancelSuccessGate {
-            pause_next: std::sync::atomic::AtomicBool::new(true),
+            pause_next: Atomic::<bool>::new(true),
             reached: tokio::sync::Notify::new(),
             release: tokio::sync::Notify::new(),
             finish_handler: Arc::new(tokio::sync::Notify::new()),
@@ -1609,7 +1611,7 @@ mod external_cancel_race_tests {
         let mut builder = crate::service::TaskExecutionServiceBuilder::new(
             store,
             Arc::new(ValueBytesCodecRegistry::from_registrations([&CODEC_REGISTRATION]).unwrap()),
-            Arc::new(TestIds(AtomicU64::new(701))),
+            Arc::new(TestIds(Atomic::<u64>::new(701))),
         )
         .max_running_tasks(NonZeroUsize::new(1).unwrap());
         builder
@@ -1697,8 +1699,8 @@ mod external_cancel_race_tests {
             inner: Arc::new(MemoryTaskStore::new(8)),
             entered: tokio::sync::Notify::new(),
             release: Arc::new(tokio::sync::Notify::new()),
-            panic_next: std::sync::atomic::AtomicBool::new(true),
-            conflict_next: std::sync::atomic::AtomicBool::new(false),
+            panic_next: Atomic::<bool>::new(true),
+            conflict_next: Atomic::<bool>::new(false),
         });
         let registry = Arc::new(ValueBytesCodecRegistry::from_registrations([&CODEC_REGISTRATION]).unwrap());
         let handler_started = Arc::new(tokio::sync::Notify::new());
@@ -1707,12 +1709,12 @@ mod external_cancel_race_tests {
             store: Arc::clone(&store.release),
             handler: Arc::clone(&handler_release),
         };
-        let hook_called = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let hook_called = Arc::new(Atomic::<bool>::new(false));
         let hook_called_by_handler = Arc::clone(&hook_called);
         let mut builder = crate::service::TaskExecutionServiceBuilder::new(
             store.clone(),
             registry,
-            Arc::new(TestIds(AtomicU64::new(811))),
+            Arc::new(TestIds(Atomic::<u64>::new(811))),
         )
         .max_running_tasks(NonZeroUsize::new(1).unwrap());
         builder
@@ -1722,7 +1724,7 @@ mod external_cancel_race_tests {
                 crate::handler::HandlerOptions::new()
                     .with_source("unit-test")
                     .with_external_cancellation(move |_| {
-                        hook_called_by_handler.store(true, std::sync::atomic::Ordering::Release);
+                        hook_called_by_handler.store(true);
                         Box::pin(async { Ok(()) })
                     }),
             )
@@ -1800,7 +1802,7 @@ mod external_cancel_race_tests {
             "panic diagnostic identifies the injected panic"
         );
         assert!(!service.core.external_cancellations.lock().contains_key(&key));
-        assert!(!hook_called.load(std::sync::atomic::Ordering::Acquire));
+        assert!(!hook_called.load());
         handler_release.notify_one();
         assert!(matches!(
             tokio::time::timeout(TIMEOUT, service.shutdown())
@@ -1817,8 +1819,8 @@ mod external_cancel_race_tests {
             inner: Arc::new(MemoryTaskStore::new(8)),
             entered: tokio::sync::Notify::new(),
             release: Arc::new(tokio::sync::Notify::new()),
-            panic_next: std::sync::atomic::AtomicBool::new(false),
-            conflict_next: std::sync::atomic::AtomicBool::new(true),
+            panic_next: Atomic::<bool>::new(false),
+            conflict_next: Atomic::<bool>::new(true),
         });
         let registry = Arc::new(ValueBytesCodecRegistry::from_registrations([&CODEC_REGISTRATION]).unwrap());
         let handler_release = Arc::new(tokio::sync::Notify::new());
@@ -1826,12 +1828,12 @@ mod external_cancel_race_tests {
             store: Arc::clone(&store.release),
             handler: Arc::clone(&handler_release),
         };
-        let hook_calls = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let hook_calls = Arc::new(Atomic::<u64>::new(0));
         let hook_count = Arc::clone(&hook_calls);
         let mut builder = crate::service::TaskExecutionServiceBuilder::new(
             store.clone(),
             registry,
-            Arc::new(TestIds(AtomicU64::new(812))),
+            Arc::new(TestIds(Atomic::<u64>::new(812))),
         )
         .max_running_tasks(NonZeroUsize::new(1).unwrap());
         builder
@@ -1841,7 +1843,7 @@ mod external_cancel_race_tests {
                 crate::handler::HandlerOptions::new()
                     .with_source("unit-test")
                     .with_external_cancellation(move |_| {
-                        hook_count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        hook_count.relaxed().fetch_inc();
                         Box::pin(async { Ok(()) })
                     }),
             )
@@ -1915,7 +1917,7 @@ mod external_cancel_race_tests {
         }
         assert_eq!(failures[0], failures[1], "both receivers observe the same flight error");
         assert!(!service.core.external_cancellations.lock().contains_key(&key));
-        assert_eq!(hook_calls.load(std::sync::atomic::Ordering::Relaxed), 0);
+        assert_eq!(hook_calls.load_relaxed(), 0);
         handler_release.notify_one();
         assert!(matches!(
             tokio::time::timeout(TIMEOUT, service.shutdown())

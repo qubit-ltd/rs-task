@@ -7,9 +7,8 @@
 // =============================================================================
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
+
+use qubit_atomic::Atomic;
 
 use parking_lot::Mutex;
 use qubit_codec::ValueBytesCodecRegistry;
@@ -53,7 +52,7 @@ pub(in crate::service::task_execution_service) struct TypedServiceCore {
     /// Wakes the scheduler after work or lifecycle changes.
     pub(in crate::service::task_execution_service) scheduler_changed: tokio::sync::Notify,
     /// Indicates that the scheduler task has stopped.
-    pub(in crate::service::task_execution_service) scheduler_stopped: AtomicBool,
+    pub(in crate::service::task_execution_service) scheduler_stopped: Atomic<bool>,
     /// Wakes shutdown when the scheduler stops.
     pub(in crate::service::task_execution_service) scheduler_stopped_changed: tokio::sync::Notify,
     /// Maximum number of task attempts that may run concurrently.
@@ -70,11 +69,11 @@ pub(in crate::service::task_execution_service) struct TypedServiceCore {
     /// First operational fault observed by the service.
     pub(in crate::service::task_execution_service) fault: Mutex<Option<String>>,
     /// Number of handler and external cancellation operations still active.
-    pub(in crate::service::task_execution_service) in_flight: AtomicUsize,
+    pub(in crate::service::task_execution_service) in_flight: Atomic<usize>,
     /// Wakes shutdown when the active operation count changes.
     pub(in crate::service::task_execution_service) in_flight_changed: tokio::sync::Notify,
     /// Indicates that shutdown has begun.
-    pub(in crate::service::task_execution_service) shutting_down: AtomicBool,
+    pub(in crate::service::task_execution_service) shutting_down: Atomic<bool>,
     /// Wakes the shutdown supervisor and retrying waiters.
     pub(in crate::service::task_execution_service) shutdown_changed: tokio::sync::Notify,
     /// Wakes callers waiting for a shutdown attempt result.
@@ -82,9 +81,9 @@ pub(in crate::service::task_execution_service) struct TypedServiceCore {
     /// Results and retry state shared by concurrent shutdown callers.
     pub(in crate::service::task_execution_service) shutdown_progress: Mutex<ShutdownProgress>,
     /// Indicates that the last public service handle was dropped.
-    pub(in crate::service::task_execution_service) public_gone: AtomicBool,
+    pub(in crate::service::task_execution_service) public_gone: Atomic<bool>,
     /// Indicates that exclusive store ownership was released.
-    pub(in crate::service::task_execution_service) owner_released: AtomicBool,
+    pub(in crate::service::task_execution_service) owner_released: Atomic<bool>,
     /// Optional durable lifecycle event publisher.
     #[cfg(feature = "event-bus")]
     pub(in crate::service::task_execution_service) publisher: Option<TaskEventPublisher>,
@@ -96,7 +95,7 @@ pub(in crate::service::task_execution_service) struct TypedServiceCore {
 impl TypedServiceCore {
     /// Signals the supervisor without blocking the dropping handle or caller.
     pub(in crate::service::task_execution_service) fn request_shutdown(&self) {
-        self.shutting_down.store(true, Ordering::Release);
+        self.shutting_down.store(true);
         self.scheduler_changed.notify_waiters();
         self.shutdown_changed.notify_waiters();
     }

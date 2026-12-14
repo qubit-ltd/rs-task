@@ -8,9 +8,9 @@
 //! Ordered lifecycle notification publication and shutdown.
 
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
+
+use qubit_atomic::Atomic;
 
 use qubit_event_bus::AsyncEventBus;
 use tokio::sync::Mutex;
@@ -112,7 +112,7 @@ impl TaskEventPublisher {
 
     /// Records a committed lifecycle write and wakes the worker to publish it.
     pub(in crate::service) fn notify(&self) {
-        self.state.counters.queued.fetch_add(1, Ordering::Relaxed);
+        self.state.counters.queued.relaxed().fetch_inc();
         self.wake();
     }
 
@@ -166,7 +166,7 @@ impl TaskEventPublisher {
         expected_state_version: u64,
         expected_event_id: &str,
         reason: &str,
-        service_shutting_down: &AtomicBool,
+        service_shutting_down: &Atomic<bool>,
     ) -> Result<(), TaskServiceError> {
         let reason = reason.trim();
         if reason.is_empty() {
@@ -180,7 +180,7 @@ impl TaskEventPublisher {
             ));
         }
         let _gate = self.control_gate.lock().await;
-        if service_shutting_down.load(Ordering::Acquire) || self.state.closing.load(Ordering::Acquire) {
+        if service_shutting_down.load() || self.state.closing.load() {
             return Err(TaskServiceError::ShuttingDown);
         }
         let (response, receiver) = oneshot::channel();
@@ -227,7 +227,7 @@ impl TaskEventPublisher {
     /// not drain before the configured deadline.
     pub(in crate::service) async fn close(&self) -> Result<(), TaskServiceError> {
         let _gate = self.control_gate.lock().await;
-        let first_close = !self.state.closing.swap(true, Ordering::AcqRel);
+        let first_close = !self.state.closing.fetch_set();
         drop(_gate);
         if first_close {
             self.state.close_changed.notify_one();
@@ -248,7 +248,7 @@ impl TaskEventPublisher {
                 handle.abort();
                 let _ = handle.await;
                 *worker = None;
-                let pending = self.state.pending.load(Ordering::Acquire);
+                let pending = self.state.pending.load();
                 let diagnostic = if pending == 0 {
                     "shutdown deadline expired; pending count unavailable".to_owned()
                 } else {
