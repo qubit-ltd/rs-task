@@ -9,6 +9,7 @@
 mod common;
 mod support;
 
+#[cfg(feature = "sqlite")]
 use std::env;
 #[cfg(feature = "sqlite")]
 use std::fs;
