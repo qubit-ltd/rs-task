@@ -132,12 +132,12 @@ fn unix_time_ms() -> u64 {
 mod tests {
     use std::num::NonZeroUsize;
     use std::sync::Arc;
-    use qubit_atomic::Atomic;
     #[cfg(feature = "sqlite")]
     use std::time::SystemTime;
     #[cfg(feature = "sqlite")]
     use std::time::UNIX_EPOCH;
 
+    use qubit_atomic::Atomic;
     use qubit_progress::AsyncProgress;
     use qubit_progress::Metric;
     use qubit_progress::MetricDelta;
@@ -244,16 +244,12 @@ mod tests {
                 if self.fail_next.fetch_clear() {
                     return Err(StoreError::Failure("injected progress failure".into()));
                 }
-                if self.before_commit.load()
-                    && self.armed.fetch_clear()
-                {
+                if self.before_commit.load() && self.armed.fetch_clear() {
                     self.committed.notify_one();
                     self.release.acquire().await.expect("test gate remains open").forget();
                 }
                 let result = self.inner.update_progress(cmd).await;
-                if !self.before_commit.load()
-                    && self.armed.fetch_clear()
-                {
+                if !self.before_commit.load() && self.armed.fetch_clear() {
                     self.committed.notify_one();
                     self.release.acquire().await.expect("test gate remains open").forget();
                 }

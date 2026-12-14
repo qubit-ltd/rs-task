@@ -62,7 +62,6 @@ mod tests {
     use std::sync::Arc;
 
     use qubit_atomic::Atomic;
-
     use qubit_codec::ValueBytesCodecRegistry;
     use qubit_id::Id;
     use qubit_id::IdGenerationError;

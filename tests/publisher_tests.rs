@@ -35,12 +35,12 @@ fn request() -> qubit_task::model::StoredTaskRequest {
     }
 }
 
-use qubit_atomic::Atomic;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::time::Duration;
 
 use futures::poll;
+use qubit_atomic::Atomic;
 use qubit_codec::ValueBytesCodecDescriptor;
 use qubit_codec::ValueBytesCodecRegistration;
 use qubit_codec::ValueBytesCodecRegistry;

@@ -10,7 +10,6 @@
 //! execution.
 #![cfg(feature = "sqlite")]
 
-use qubit_atomic::Atomic;
 use std::collections::BTreeSet;
 use std::env::consts::EXE_SUFFIX;
 use std::env::temp_dir;
@@ -33,6 +32,7 @@ use std::sync::Arc;
 use std::sync::OnceLock;
 use std::time::Duration;
 
+use qubit_atomic::Atomic;
 use qubit_codec::ValueBytesCodecDescriptor;
 use qubit_codec::ValueBytesCodecRegistration;
 use qubit_codec::ValueBytesCodecRegistry;

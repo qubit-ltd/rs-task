@@ -6,7 +6,6 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 
-use qubit_atomic::Atomic;
 use std::array::TryFromSliceError;
 use std::convert::Infallible;
 use std::num::NonZeroUsize;
@@ -14,6 +13,7 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::time::Duration;
 
+use qubit_atomic::Atomic;
 use qubit_codec::ValueBytesCodecDescriptor;
 use qubit_codec::ValueBytesCodecRegistration;
 use qubit_codec::ValueBytesCodecRegistry;
@@ -834,9 +834,7 @@ async fn test_ready_scan_yields_between_pages_and_honors_shutdown() {
     let (probe_tx, probe_rx) = tokio::sync::oneshot::channel();
     let mut probe_worker = tokio::spawn(async move {
         probe_task.first_page_returned.notified().await;
-        probe_task
-            .observed_page_count
-            .store(ready_scan_count(&probe_trace));
+        probe_task.observed_page_count.store(ready_scan_count(&probe_trace));
         let shutdown = probe_service.shutdown();
         tokio::pin!(shutdown);
         let shutdown_was_requested = futures::poll!(shutdown.as_mut()).is_pending();
@@ -921,11 +919,12 @@ async fn test_typed_resource_request_above_capacity_is_blocked() {
         trace: Some(Arc::clone(&trace)),
     });
     let codecs = Arc::new(ValueBytesCodecRegistry::from_registrations([&CODEC_REGISTRATION]).unwrap());
-    let mut builder =
-        TaskExecutionServiceBuilder::new(store, codecs, Arc::new(Ids(Atomic::<u64>::new(1)))).capacity(ResourceCapacity {
+    let mut builder = TaskExecutionServiceBuilder::new(store, codecs, Arc::new(Ids(Atomic::<u64>::new(1)))).capacity(
+        ResourceCapacity {
             cpu_slots: 1,
             ..ResourceCapacity::default()
-        });
+        },
+    );
     builder
         .register_handler_with_options::<Counter, _>(
             descriptor(),

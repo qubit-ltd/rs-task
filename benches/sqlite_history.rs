@@ -8,7 +8,6 @@
 #[path = "support/history_dataset.rs"]
 mod history_dataset;
 
-use qubit_atomic::Atomic;
 use std::num::NonZeroUsize;
 use std::path::Path;
 use std::path::PathBuf;
@@ -16,6 +15,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use std::time::Instant;
 
+use qubit_atomic::Atomic;
 use qubit_task::TaskExecutionServiceBuilder;
 use qubit_task::model::TaskCursor;
 use qubit_task::model::TaskQuery;
@@ -694,9 +694,7 @@ fn compare_ready_queries(connection: &mut Connection) -> Result<ReadyQueryCompar
         let callback_active = Arc::clone(&active);
         connection.progress_handler(
             1_000,
-            Some(move || {
-                callback_active.load_relaxed() && callback_calls.relaxed().fetch_inc() + 1 >= 2
-            }),
+            Some(move || callback_active.load_relaxed() && callback_calls.relaxed().fetch_inc() + 1 >= 2),
         )?;
         for _ in 0..QUERY_WARMUPS {
             execute_once(connection, old_sql, split_sql, &progress_calls, &active)?;

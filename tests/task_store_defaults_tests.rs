@@ -5,9 +5,9 @@
 //
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
-use qubit_atomic::Atomic;
 use std::num::NonZeroUsize;
 
+use qubit_atomic::Atomic;
 use qubit_id::Id;
 use qubit_metadata::Metadata;
 use qubit_model_id::ModelIdBuf;

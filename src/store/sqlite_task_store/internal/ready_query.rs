@@ -12,8 +12,8 @@ mod request_info;
 
 use std::num::NonZeroUsize;
 use std::sync::Arc;
-use qubit_atomic::Atomic;
 
+use qubit_atomic::Atomic;
 use qubit_id::Id;
 use rusqlite::Connection;
 use rusqlite::ErrorCode;

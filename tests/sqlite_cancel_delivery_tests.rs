@@ -7,10 +7,10 @@
 // =============================================================================
 #![cfg(feature = "sqlite")]
 
-use qubit_atomic::Atomic;
 use std::sync::Arc;
 use std::time::Duration;
 
+use qubit_atomic::Atomic;
 use qubit_codec::ValueBytesCodecDescriptor;
 use qubit_codec::ValueBytesCodecRegistration;
 use qubit_codec::ValueBytesCodecRegistry;
@@ -147,8 +147,8 @@ impl TaskStore for GateStore {
                 self.cancelled.notify_one();
                 self.release.notified().await;
             }
-            let is_gated_requeue = command.state == TaskState::Queued
-                && command.id.into_id().value() == self.requeue_gate_target.load();
+            let is_gated_requeue =
+                command.state == TaskState::Queued && command.id.into_id().value() == self.requeue_gate_target.load();
             let result = self.inner.transition_encoded(command).await;
             if is_cancelled && result.is_ok() {
                 self.cancel_committed.store(true);

@@ -7,7 +7,6 @@
 // =============================================================================
 //! Ensures synchronous task codecs do not block a current-thread Tokio runtime.
 
-use qubit_atomic::Atomic;
 use std::convert::Infallible;
 use std::sync::Arc;
 use std::sync::Condvar;
@@ -15,6 +14,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use futures::FutureExt;
+use qubit_atomic::Atomic;
 use qubit_codec::ValueBytesCodecDescriptor;
 use qubit_codec::ValueBytesCodecRegistration;
 use qubit_codec::ValueBytesCodecRegistry;
@@ -94,10 +94,7 @@ impl ValueEncoder<Payload> for BlockingCodec {
     type Error = Infallible;
 
     fn encode(&mut self, value: &Payload) -> Result<Self::Output, Self::Error> {
-        assert!(
-            !PANIC_ENCODER.fetch_clear(),
-            "intentional encoder panic"
-        );
+        assert!(!PANIC_ENCODER.fetch_clear(), "intentional encoder panic");
         let gate = if value.0 {
             CANCEL_ENCODER_GATE.get().expect("cancel encoder gate installed")
         } else {
@@ -245,11 +242,7 @@ async fn test_submit_codec_does_not_block_current_thread_runtime() {
         cancel_encoder_heartbeats > 0,
         "runtime heartbeat advances during cancelled encoding"
     );
-    assert_eq!(
-        ids.0.load_relaxed(),
-        2,
-        "cancelled encoding does not allocate an ID"
-    );
+    assert_eq!(ids.0.load_relaxed(), 2, "cancelled encoding does not allocate an ID");
 
     let decoder_release_gate = Arc::clone(&decoder_gate);
     let observed_heartbeats = Arc::clone(&heartbeats);

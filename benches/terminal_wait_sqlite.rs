@@ -7,7 +7,6 @@
 // =============================================================================
 //! Matched SQLite checkpoint-polling comparison for terminal-wait intervals.
 
-use qubit_atomic::Atomic;
 use std::collections::HashMap;
 use std::future::Future;
 use std::num::NonZeroUsize;
@@ -21,6 +20,7 @@ use std::time::Instant;
 use std::time::SystemTime;
 use std::time::UNIX_EPOCH;
 
+use qubit_atomic::Atomic;
 use qubit_codec::ValueBytesCodecDescriptor;
 use qubit_codec::ValueBytesCodecRegistration;
 use qubit_codec::ValueBytesCodecRegistry;

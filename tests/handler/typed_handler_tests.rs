@@ -10,12 +10,12 @@
 //! The `handler_tests` integration-test target includes this module through
 //! its `handler` module.
 
-use qubit_atomic::Atomic;
 use std::convert::Infallible;
 use std::io::Error as IoError;
 use std::io::ErrorKind;
 use std::sync::Arc;
 
+use qubit_atomic::Atomic;
 use qubit_codec::ValueBytesCodecRegistry;
 use qubit_codec::ValueCodecExecutionError;
 use qubit_codec::ValueDecoder;

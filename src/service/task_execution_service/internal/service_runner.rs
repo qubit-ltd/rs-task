@@ -9,9 +9,9 @@ use std::any::Any;
 use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 
-use qubit_atomic::Atomic;
-
 use futures::FutureExt;
+#[cfg(test)]
+use qubit_atomic::Atomic;
 use qubit_progress::AsyncReporter;
 use tokio::task::spawn_blocking;
 
@@ -880,9 +880,7 @@ impl ServiceRunner {
                 )
                 .await?;
             for summary in &page.records {
-                if self.core.shutting_down.load()
-                    || self.core.in_flight.load() >= self.core.max_running_tasks
-                {
+                if self.core.shutting_down.load() || self.core.in_flight.load() >= self.core.max_running_tasks {
                     break;
                 }
                 if fairness.anchor == Some((summary.id, summary.accepted_at_ms)) {
@@ -961,9 +959,7 @@ impl ServiceRunner {
                     }
                 });
             }
-            if self.core.shutting_down.load()
-                || self.core.in_flight.load() >= self.core.max_running_tasks
-            {
+            if self.core.shutting_down.load() || self.core.in_flight.load() >= self.core.max_running_tasks {
                 break;
             }
             after = page.next;
@@ -1439,10 +1435,10 @@ mod scheduler_shutdown_tests {
 
 #[cfg(test)]
 mod external_cancel_race_tests {
-    use qubit_atomic::Atomic;
     use std::num::NonZeroUsize;
     use std::sync::Arc;
 
+    use qubit_atomic::Atomic;
     use qubit_codec::ValueBytesCodecDescriptor;
     use qubit_codec::ValueBytesCodecRegistry;
     use qubit_codec::ValueCodecId;
@@ -1497,18 +1493,12 @@ mod external_cancel_race_tests {
             command: TransitionCommand,
         ) -> TaskFuture<'a, Result<crate::model::typed::TaskSummary, StoreError>> {
             Box::pin(async move {
-                if command.state == TaskState::Running
-                    && command.cancel_requested
-                    && self.panic_next.fetch_clear()
-                {
+                if command.state == TaskState::Running && command.cancel_requested && self.panic_next.fetch_clear() {
                     self.entered.notify_one();
                     self.release.notified().await;
                     panic!("{}", "x".repeat(crate::model::MAX_TASK_DIAGNOSTIC_MESSAGE_BYTES + 1024));
                 }
-                if command.state == TaskState::Running
-                    && command.cancel_requested
-                    && self.conflict_next.fetch_clear()
-                {
+                if command.state == TaskState::Running && command.cancel_requested && self.conflict_next.fetch_clear() {
                     self.entered.notify_one();
                     self.release.notified().await;
                     return Err(StoreError::Conflict);

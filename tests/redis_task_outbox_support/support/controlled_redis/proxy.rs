@@ -7,7 +7,6 @@
 // =============================================================================
 //! TCP forwarding proxy and its lifecycle.
 
-use qubit_atomic::Atomic;
 use std::io::BufReader;
 use std::io::Error;
 use std::io::ErrorKind;
@@ -22,6 +21,7 @@ use std::thread::sleep;
 use std::thread::spawn;
 use std::time::Duration;
 
+use qubit_atomic::Atomic;
 use redis::Client;
 use redis::ConnectionAddr;
 

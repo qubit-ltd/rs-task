@@ -8,13 +8,13 @@
 //! Service-level coverage for the operation feature's cooperative cancel
 //! bridge.
 
-use qubit_atomic::Atomic;
 use std::convert::Infallible;
 use std::future::Future;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::time::Duration;
 
+use qubit_atomic::Atomic;
 use qubit_codec::ValueBytesCodecDescriptor;
 use qubit_codec::ValueBytesCodecRegistry;
 use qubit_codec::ValueCodecId;
@@ -424,10 +424,7 @@ async fn test_external_intent_is_published_before_slow_hook_and_survives_failure
         error,
         qubit_task::service::TaskServiceError::ExternalCancellationFailed { .. }
     ));
-    assert!(
-        requested.load(),
-        "failed hooks leave the persisted intent visible"
-    );
+    assert!(requested.load(), "failed hooks leave the persisted intent visible");
 
     handler_release.notify_one();
     tokio::time::timeout(Duration::from_secs(3), async {

@@ -10,9 +10,8 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use qubit_atomic::Atomic;
-
 use parking_lot::Mutex;
+use qubit_atomic::Atomic;
 use qubit_id::Id;
 use rusqlite::Connection;
 use rusqlite::Error;
@@ -657,14 +656,7 @@ impl super::TaskStore for SqliteTaskStore {
         request: StoredTaskRequest,
     ) -> TaskFuture<'a, Result<AcceptOutcome, StoreError>> {
         let outbox_enabled = Arc::clone(&self.outbox_enabled);
-        self.run_write(move |connection| {
-            accept_encoded(
-                connection,
-                id,
-                request,
-                outbox_enabled.load(),
-            )
-        })
+        self.run_write(move |connection| accept_encoded(connection, id, request, outbox_enabled.load()))
     }
 
     /// Loads an encoded typed task without decoding its application payload.
@@ -741,13 +733,7 @@ impl super::TaskStore for SqliteTaskStore {
     /// cannot start, or persistence fails.
     fn start_encoded<'a>(&'a self, command: StartCommand) -> TaskFuture<'a, Result<TaskSummary, StoreError>> {
         let outbox_enabled = Arc::clone(&self.outbox_enabled);
-        self.run_write(move |connection| {
-            start_encoded(
-                connection,
-                command,
-                outbox_enabled.load(),
-            )
-        })
+        self.run_write(move |connection| start_encoded(connection, command, outbox_enabled.load()))
     }
 
     /// Applies a typed lifecycle transition atomically.
@@ -766,13 +752,7 @@ impl super::TaskStore for SqliteTaskStore {
     /// persistence fails.
     fn transition_encoded<'a>(&'a self, command: TransitionCommand) -> TaskFuture<'a, Result<TaskSummary, StoreError>> {
         let outbox_enabled = Arc::clone(&self.outbox_enabled);
-        self.run_write(move |connection| {
-            transition_encoded(
-                connection,
-                command,
-                outbox_enabled.load(),
-            )
-        })
+        self.run_write(move |connection| transition_encoded(connection, command, outbox_enabled.load()))
     }
 
     /// Persists a progress snapshot for the matching running attempt.

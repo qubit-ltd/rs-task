@@ -9,8 +9,6 @@
 mod common;
 mod support;
 
-#[cfg(feature = "sqlite")]
-use qubit_atomic::Atomic;
 use std::env;
 #[cfg(feature = "sqlite")]
 use std::fs;
@@ -18,11 +16,13 @@ use std::fs;
 use std::num::NonZeroUsize;
 #[cfg(feature = "sqlite")]
 use std::sync::Arc;
-#[cfg(feature = "sqlite")]
-#[cfg(feature = "sqlite")]
 
 #[cfg(feature = "sqlite")]
+#[cfg(feature = "sqlite")]
+#[cfg(feature = "sqlite")]
 use common::sqlite_paths;
+#[cfg(feature = "sqlite")]
+use qubit_atomic::Atomic;
 #[cfg(feature = "sqlite")]
 use qubit_codec::ValueBytesCodecDescriptor;
 #[cfg(feature = "sqlite")]

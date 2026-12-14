@@ -10,10 +10,10 @@
 //! This example uses a controlled local Tokio job. It demonstrates lifecycle
 //! ownership and release evidence; it is not a production provider adapter.
 
-use qubit_atomic::Atomic;
 use std::num::NonZeroU32;
 use std::sync::Arc;
 
+use qubit_atomic::Atomic;
 use qubit_codec::ValueBytesCodecDescriptor;
 use qubit_codec::ValueBytesCodecRegistration;
 use qubit_codec::ValueBytesCodecRegistry;

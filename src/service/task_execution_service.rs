@@ -11,10 +11,9 @@ use std::panic::resume_unwind;
 use std::sync::Arc;
 use std::time::Duration;
 
-use qubit_atomic::Atomic;
-
 use futures::FutureExt;
 use parking_lot::Mutex;
+use qubit_atomic::Atomic;
 use qubit_codec::ValueBytesCodecRegistry;
 #[cfg(feature = "event-bus")]
 use qubit_event_bus::spi::DurabilityCapability;

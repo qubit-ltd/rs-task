@@ -10,7 +10,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use qubit_atomic::Atomic;
-
 use qubit_event_bus::AsyncEventBus;
 use qubit_event_bus::model::AdmissionRequirement;
 use qubit_event_bus::model::EventId;
