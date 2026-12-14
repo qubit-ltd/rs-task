@@ -8,13 +8,11 @@
 //! Service-level coverage for the operation feature's cooperative cancel
 //! bridge.
 
+use qubit_atomic::Atomic;
 use std::convert::Infallible;
 use std::future::Future;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::AtomicU64;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use qubit_codec::ValueBytesCodecDescriptor;
@@ -79,11 +77,11 @@ static CODEC_REGISTRATION: qubit_codec::ValueBytesCodecRegistration = ValueCodec
     ValueCodecRegistrationSource::new("qubit-task", "operation_cancel_tests", file!(), 1),
 );
 
-struct Ids(AtomicU64);
+struct Ids(Atomic<u64>);
 
 impl IdGenerator<Id, IdGenerationError> for Ids {
     fn generate(&self) -> Result<Id, IdGenerationError> {
-        Ok(Id::new(self.0.fetch_add(1, Ordering::Relaxed)))
+        Ok(Id::new(self.0.relaxed().fetch_inc()))
     }
 }
 
@@ -111,7 +109,7 @@ impl TaskHandler<Payload> for WaitingHandler {
 struct ModeProbeHandler {
     entered: Arc<Notify>,
     release: Arc<Notify>,
-    wait_completed: Arc<AtomicBool>,
+    wait_completed: Arc<Atomic<bool>>,
 }
 
 impl TaskHandler<Payload> for ModeProbeHandler {
@@ -123,7 +121,7 @@ impl TaskHandler<Payload> for ModeProbeHandler {
             entered.notify_one();
             tokio::select! {
                 _ = context.wait_cancel_requested() => {
-                    wait_completed.store(true, Ordering::Release);
+                    wait_completed.store(true);
                 }
                 _ = release.notified() => {}
             }
@@ -141,9 +139,9 @@ struct ExternalIntentHandler {
     entered: Arc<Notify>,
     check_intent: Arc<Notify>,
     release: Arc<Notify>,
-    requested: Arc<AtomicBool>,
-    requested_after_hook: Arc<AtomicBool>,
-    cooperative_wait_pending: Arc<AtomicBool>,
+    requested: Arc<Atomic<bool>>,
+    requested_after_hook: Arc<Atomic<bool>>,
+    cooperative_wait_pending: Arc<Atomic<bool>>,
 }
 
 impl TaskHandler<Payload> for ExternalIntentHandler {
@@ -158,15 +156,15 @@ impl TaskHandler<Payload> for ExternalIntentHandler {
             entered.notify_one();
             check_intent.notified().await;
             let cancellation = context.cancellation();
-            requested.store(cancellation.is_requested(), Ordering::Release);
+            requested.store(cancellation.is_requested());
             let mut cooperative_wait = std::pin::pin!(cancellation.wait_requested());
             let pending =
                 std::future::poll_fn(|cx| std::task::Poll::Ready(cooperative_wait.as_mut().poll(cx).is_pending()))
                     .await;
-            cooperative_wait_pending.store(pending, Ordering::Release);
+            cooperative_wait_pending.store(pending);
             entered.notify_one();
             release.notified().await;
-            requested_after_hook.store(cancellation.is_requested(), Ordering::Release);
+            requested_after_hook.store(cancellation.is_requested());
             Ok(TaskRunOutcome::Succeeded(Default::default()))
         })
     }
@@ -204,7 +202,7 @@ async fn build_service<H: TaskHandler<Payload> + 'static>(
     let codecs =
         Arc::new(ValueBytesCodecRegistry::from_registrations([&CODEC_REGISTRATION]).expect("payload codec registers"));
     let store = Arc::new(MemoryTaskStore::new(8));
-    let mut builder = TaskExecutionServiceBuilder::new(store, codecs, Arc::new(Ids(AtomicU64::new(81_000))))
+    let mut builder = TaskExecutionServiceBuilder::new(store, codecs, Arc::new(Ids(Atomic::<u64>::new(81_000))))
         .capacity(ResourceCapacity::default());
     let descriptor = TaskHandlerDescriptor::for_payload::<Payload>("test.operation_cancel", 1);
     let options = match mode {
@@ -228,7 +226,7 @@ async fn build_slow_failing_external_service<H: TaskHandler<Payload> + 'static>(
     let codecs =
         Arc::new(ValueBytesCodecRegistry::from_registrations([&CODEC_REGISTRATION]).expect("payload codec registers"));
     let store = Arc::new(MemoryTaskStore::new(8));
-    let mut builder = TaskExecutionServiceBuilder::new(store, codecs, Arc::new(Ids(AtomicU64::new(82_000))))
+    let mut builder = TaskExecutionServiceBuilder::new(store, codecs, Arc::new(Ids(Atomic::<u64>::new(82_000))))
         .capacity(ResourceCapacity::default());
     let descriptor = TaskHandlerDescriptor::for_payload::<Payload>("test.operation_cancel", 1);
     builder
@@ -317,7 +315,7 @@ async fn cancellation_mode_does_not_publish_operation_wait(
 ) {
     let entered = Arc::new(Notify::new());
     let release = Arc::new(Notify::new());
-    let wait_completed = Arc::new(AtomicBool::new(false));
+    let wait_completed = Arc::new(Atomic::<bool>::new(false));
     let service = build_service(
         mode,
         Arc::new(ModeProbeHandler {
@@ -335,7 +333,7 @@ async fn cancellation_mode_does_not_publish_operation_wait(
 
     assert_eq!(service.request_cancel(accepted.summary.id).await.unwrap(), expected);
     tokio::task::yield_now().await;
-    assert!(!wait_completed.load(Ordering::Acquire));
+    assert!(!wait_completed.load());
     release.notify_one();
     tokio::time::timeout(Duration::from_secs(3), async {
         loop {
@@ -352,7 +350,7 @@ async fn cancellation_mode_does_not_publish_operation_wait(
     })
     .await
     .expect("manual release lets handler finish");
-    assert!(!wait_completed.load(Ordering::Acquire));
+    assert!(!wait_completed.load());
     service.shutdown().await.expect("service shuts down");
 }
 
@@ -383,9 +381,9 @@ async fn test_external_intent_is_published_before_slow_hook_and_survives_failure
     let handler_release = Arc::new(Notify::new());
     let hook_entered = Arc::new(Notify::new());
     let hook_release = Arc::new(Notify::new());
-    let requested = Arc::new(AtomicBool::new(false));
-    let requested_after_hook = Arc::new(AtomicBool::new(false));
-    let cooperative_wait_pending = Arc::new(AtomicBool::new(false));
+    let requested = Arc::new(Atomic::<bool>::new(false));
+    let requested_after_hook = Arc::new(Atomic::<bool>::new(false));
+    let cooperative_wait_pending = Arc::new(Atomic::<bool>::new(false));
     let service = build_slow_failing_external_service(
         Arc::new(ExternalIntentHandler {
             entered: Arc::clone(&handler_entered),
@@ -413,8 +411,8 @@ async fn test_external_intent_is_published_before_slow_hook_and_survives_failure
     tokio::time::timeout(Duration::from_secs(3), handler_entered.notified())
         .await
         .expect("handler observed cancellation while hook is blocked");
-    assert!(requested.load(Ordering::Acquire));
-    assert!(cooperative_wait_pending.load(Ordering::Acquire));
+    assert!(requested.load());
+    assert!(cooperative_wait_pending.load());
 
     hook_release.notify_one();
     let error = tokio::time::timeout(Duration::from_secs(3), cancel)
@@ -427,7 +425,7 @@ async fn test_external_intent_is_published_before_slow_hook_and_survives_failure
         qubit_task::service::TaskServiceError::ExternalCancellationFailed { .. }
     ));
     assert!(
-        requested.load(Ordering::Acquire),
+        requested.load(),
         "failed hooks leave the persisted intent visible"
     );
 
@@ -447,7 +445,7 @@ async fn test_external_intent_is_published_before_slow_hook_and_survives_failure
     })
     .await
     .expect("handler completes");
-    assert!(requested_after_hook.load(Ordering::Acquire));
+    assert!(requested_after_hook.load());
     service.shutdown().await.expect("service shuts down");
 }
 

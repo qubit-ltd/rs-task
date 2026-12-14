@@ -5,11 +5,9 @@
 //
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
+use qubit_atomic::Atomic;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicU64;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use qubit_codec::ValueBytesCodecDescriptor;
@@ -68,16 +66,16 @@ static CODEC: ValueBytesCodecRegistration = ValueBytesCodecRegistration::new(
     &DESC,
     ValueCodecRegistrationSource::new("qubit-task", "api_service_012", "tests/api_service_012_tests.rs", 1),
 );
-struct Ids(AtomicU64);
+struct Ids(Atomic<u64>);
 impl IdGenerator<Id, IdGenerationError> for Ids {
     fn generate(&self) -> Result<Id, IdGenerationError> {
-        Ok(Id::new(self.0.fetch_add(1, Ordering::Relaxed)))
+        Ok(Id::new(self.0.relaxed().fetch_inc()))
     }
 }
 
 async fn service() -> (qubit_task::TaskExecutionService, Arc<MemoryTaskStore>, Arc<Ids>) {
     let store = Arc::new(MemoryTaskStore::new(16));
-    let ids = Arc::new(Ids(AtomicU64::new(700)));
+    let ids = Arc::new(Ids(Atomic::<u64>::new(700)));
     let mut builder = TaskExecutionServiceBuilder::new(
         store.clone(),
         Arc::new(ValueBytesCodecRegistry::from_registrations([&CODEC]).unwrap()),
@@ -93,7 +91,7 @@ async fn service() -> (qubit_task::TaskExecutionService, Arc<MemoryTaskStore>, A
 
 struct FailListOnceStore {
     inner: Arc<MemoryTaskStore>,
-    calls: AtomicUsize,
+    calls: Atomic<usize>,
     cursors: Mutex<Vec<Option<TaskCursor>>>,
 }
 
@@ -162,7 +160,7 @@ async fn test_wait_terminal_observes_a_40ms_commit_within_a_60ms_budget() {
     let mut builder = TaskExecutionServiceBuilder::new(
         store.clone(),
         Arc::new(ValueBytesCodecRegistry::from_registrations([&CODEC]).unwrap()),
-        Arc::new(Ids(AtomicU64::new(1_100))),
+        Arc::new(Ids(Atomic::<u64>::new(1_100))),
     );
     let started = Arc::clone(&handler_started);
     let release = Arc::clone(&release_handler);
@@ -265,7 +263,7 @@ async fn test_wait_terminal_observes_a_90ms_commit_within_a_120ms_budget() {
     let mut builder = TaskExecutionServiceBuilder::new(
         store.clone(),
         Arc::new(ValueBytesCodecRegistry::from_registrations([&CODEC]).unwrap()),
-        Arc::new(Ids(AtomicU64::new(1_100))),
+        Arc::new(Ids(Atomic::<u64>::new(1_100))),
     );
     let started = Arc::clone(&handler_started);
     let release = Arc::clone(&release_handler);
@@ -370,7 +368,7 @@ impl qubit_task::store::TaskStore for FailListOnceStore {
         if query.limit() == 1 {
             self.cursors.lock().unwrap().push(query.cursor());
         }
-        if query.limit() == 1 && self.calls.fetch_add(1, Ordering::SeqCst) == 1 {
+        if query.limit() == 1 && self.calls.seq_cst().fetch_inc() == 1 {
             return Box::pin(async { Err(StoreError::Failure("controlled list failure".into())) });
         }
         self.inner.list_encoded(query)
@@ -405,10 +403,10 @@ async fn test_strict_invalid_route_has_no_id_or_accept_side_effect_but_submit_bl
             qubit_task::TaskRouteError::UnsupportedSchemaVersion { version: 0 }
         ))
     ));
-    assert_eq!(ids.0.load(Ordering::Relaxed), 700);
+    assert_eq!(ids.0.load_relaxed(), 700);
     assert!(service.query(TaskQuery::default()).await.unwrap().records.is_empty());
     let accepted = service.submit(invalid).await.expect("ordinary submission is accepted");
-    assert_eq!(ids.0.load(Ordering::Relaxed), 701);
+    assert_eq!(ids.0.load_relaxed(), 701);
     let id = accepted.summary.id;
     tokio::time::timeout(Duration::from_secs(2), async {
         loop {
@@ -469,10 +467,10 @@ async fn test_pages_retry_after_store_error_reuses_the_observed_cursor() {
     let inner = Arc::new(MemoryTaskStore::new(16));
     let store = Arc::new(FailListOnceStore {
         inner,
-        calls: AtomicUsize::new(0),
+        calls: Atomic::<usize>::new(0),
         cursors: Mutex::new(Vec::new()),
     });
-    let ids = Arc::new(Ids(AtomicU64::new(900)));
+    let ids = Arc::new(Ids(Atomic::<u64>::new(900)));
     let mut builder = TaskExecutionServiceBuilder::new(
         store.clone(),
         Arc::new(ValueBytesCodecRegistry::from_registrations([&CODEC]).unwrap()),
@@ -527,7 +525,7 @@ async fn test_wait_terminal_reads_checkpoint_after_sqlite_prunes_terminal_row() 
     let mut builder = TaskExecutionServiceBuilder::new(
         store.clone(),
         Arc::new(ValueBytesCodecRegistry::from_registrations([&CODEC]).unwrap()),
-        Arc::new(Ids(AtomicU64::new(1_900))),
+        Arc::new(Ids(Atomic::<u64>::new(1_900))),
     );
     builder
         .register_handler_fn::<Input, _, _>(TaskHandlerDescriptor::for_payload::<Input>("known", 1), |_, _| async {

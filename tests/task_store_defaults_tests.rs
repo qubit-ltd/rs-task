@@ -5,9 +5,8 @@
 //
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
+use qubit_atomic::Atomic;
 use std::num::NonZeroUsize;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 
 use qubit_id::Id;
 use qubit_metadata::Metadata;
@@ -35,7 +34,7 @@ use qubit_task::store::TaskStore;
 
 #[derive(Default)]
 struct NoOutboxStore {
-    encoded_reads: AtomicUsize,
+    encoded_reads: Atomic<usize>,
 }
 
 impl TaskStore for NoOutboxStore {
@@ -52,7 +51,7 @@ impl TaskStore for NoOutboxStore {
     }
 
     fn get_encoded_task<'a>(&'a self, _id: TaskId) -> TaskFuture<'a, Result<Option<StoredTask>, StoreError>> {
-        self.encoded_reads.fetch_add(1, Ordering::AcqRel);
+        self.encoded_reads.fetch_inc();
         Box::pin(async move {
             if _id.into_id().value() == 44 {
                 return Err(StoreError::Failure("legacy get failure".to_owned()));
@@ -204,5 +203,5 @@ async fn test_legacy_store_summary_default_uses_encoded_task_once() {
         .expect("legacy summary fallback succeeds")
         .expect("legacy task exists");
     assert_eq!(summary.id, typed_id(43));
-    assert_eq!(store.encoded_reads.load(Ordering::Acquire), 1);
+    assert_eq!(store.encoded_reads.load(), 1);
 }
