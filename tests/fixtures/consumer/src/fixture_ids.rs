@@ -5,8 +5,7 @@
 //
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
-use std::sync::atomic::AtomicU64;
-use std::sync::atomic::Ordering;
+use qubit_atomic::Atomic;
 
 use qubit_id::Id;
 use qubit_id::IdGenerationError;
@@ -15,7 +14,7 @@ use qubit_id::IdGenerator;
 /// Generates monotonically increasing identifiers for the consumer fixture.
 pub(super) struct FixtureIds {
     /// Holds the next identifier to allocate.
-    next_id: AtomicU64,
+    next_id: Atomic<u64>,
 }
 
 impl FixtureIds {
@@ -24,7 +23,7 @@ impl FixtureIds {
     #[inline]
     pub(super) fn new(first_id: u64) -> Self {
         Self {
-            next_id: AtomicU64::new(first_id),
+            next_id: Atomic::<u64>::new(first_id),
         }
     }
 }
@@ -32,6 +31,6 @@ impl FixtureIds {
 impl IdGenerator<Id, IdGenerationError> for FixtureIds {
     /// Returns the next identifier using a relaxed atomic increment.
     fn generate(&self) -> Result<Id, IdGenerationError> {
-        Ok(Id::new(self.next_id.fetch_add(1, Ordering::Relaxed)))
+        Ok(Id::new(self.next_id.relaxed().fetch_inc()))
     }
 }

@@ -6,8 +6,7 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 use std::sync::Arc;
-use std::sync::atomic::AtomicU64;
-use std::sync::atomic::Ordering;
+use qubit_atomic::Atomic;
 
 use qubit_codec::ValueBytesCodecDescriptor;
 use qubit_codec::ValueBytesCodecRegistration;
@@ -91,19 +90,19 @@ pub fn codecs() -> Result<ValueBytesCodecRegistry, Box<dyn std::error::Error>> {
 }
 
 /// Generates deterministic, sequential IDs for repeatable examples.
-pub struct SequentialIds(AtomicU64);
+pub struct SequentialIds(Atomic<u64>);
 
 impl SequentialIds {
     /// Creates a generator whose first ID has the supplied numeric value.
     #[must_use]
     pub fn new(first: u64) -> Self {
-        Self(AtomicU64::new(first))
+        Self(Atomic::<u64>::new(first))
     }
 }
 
 impl IdGenerator<Id, IdGenerationError> for SequentialIds {
     fn generate(&self) -> Result<Id, IdGenerationError> {
-        Ok(Id::new(self.0.fetch_add(1, Ordering::Relaxed)))
+        Ok(Id::new(self.0.relaxed().fetch_inc()))
     }
 }
 

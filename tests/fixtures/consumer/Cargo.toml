@@ -7,6 +7,7 @@ publish = false
 [workspace]
 
 [dependencies]
+qubit-atomic = { version = "^0.19", path = "../../../../rs-atomic" }
 qubit-task = { path = "../../../", version = "^0.12" }
 qubit-task-fixture-provider = { path = "../provider", version = "^0.1" }
 qubit-id = { version = "^0.7" }
