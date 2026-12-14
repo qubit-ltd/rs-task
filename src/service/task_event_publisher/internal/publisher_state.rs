@@ -385,7 +385,7 @@ mod tests {
             "close must interrupt a long retry wait"
         );
         drop(first);
-        let mut second = Box::pin(state.wait_after_failure(Duration::from_secs(3600), &mut controls));
+        let mut second = std::pin::pin!(state.wait_after_failure(Duration::from_secs(3600), &mut controls));
         assert!(
             poll!(second.as_mut()).is_pending(),
             "sustained errors remain rate limited after the close retry"
