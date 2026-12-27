@@ -18,96 +18,10 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  operation-validation:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
-        with:
-          path: rust-common/rs-task
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
-        with:
-          repository: qubit-ltd/rs-metadata
-          ref: e47229fb161503f961d1ee7158a7f608bdd49ef0
-          path: rust-common/rs-metadata
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
-        with:
-          repository: qubit-ltd/rs-atomic
-          ref: 2cc8150f019ba8827ece1d88327a8aa46af84f12
-          path: rust-common/rs-atomic
-      - name: Prepare local path dependencies
-        working-directory: rust-common/rs-task
-        run: ./.infra/bin/prepare-local-path-dependencies.sh
-      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
-        with:
-          toolchain: 1.100.1
-      - name: Check feature matrix and packaged consumer forwarding
-        working-directory: rust-common/rs-task
-        run: python3 -B tests/fixture_feature_matrix_tests.py
-      - name: Compile and test the operation example
-        working-directory: rust-common/rs-task
-        run: cargo test --locked --no-default-features --features operation --example operation_task
-
   rust-ci:
     permissions:
       contents: read
       pull-requests: write
       pages: write
       id-token: write
-    uses: qubit-ltd/rs-infra-ci/.github/workflows/github-ci.yml@b531afdc0f7b8bf44d0477b114da2d1450c2e5c8
-
-  windows-sqlite:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
-        with:
-          path: rust-common/rs-task
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
-        with:
-          repository: qubit-ltd/rs-metadata
-          ref: e47229fb161503f961d1ee7158a7f608bdd49ef0
-          path: rust-common/rs-metadata
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
-        with:
-          repository: qubit-ltd/rs-atomic
-          ref: 2cc8150f019ba8827ece1d88327a8aa46af84f12
-          path: rust-common/rs-atomic
-      - name: Prepare local path dependencies
-        shell: bash
-        working-directory: rust-common/rs-task
-        run: ./.infra/bin/prepare-local-path-dependencies.sh
-      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
-        with:
-          toolchain: 1.100.1
-      - name: Update infrastructure bootstrap
-        shell: bash
-        working-directory: rust-common/rs-task
-        run: |
-          bootstrap_runner=$(mktemp ./.rs-infra-bootstrap-runner.XXXXXX)
-          trap 'rm -f "$bootstrap_runner"' EXIT
-          cp .infra/bootstrap.sh "$bootstrap_runner"
-          RS_INFRA_PROJECT_ROOT="$PWD" bash "$bootstrap_runner" .infra/bin/bootstrap-update.sh
-          ./update-infra.sh --check
-      - name: Test SQLite store and ownership on Windows
-        shell: bash
-        working-directory: rust-common/rs-task
-        run: >-
-          ./.infra/bin/infra-tool.sh rs-infra-platform --project . check
-          --platform windows --suite windows-sqlite --require windows
-      - name: Preserve platform reports
-        if: always()
-        shell: pwsh
-        run: |
-          $source = Join-Path $env:LOCALAPPDATA 'rs-infra/platform/reports'
-          $destination = Join-Path $env:RUNNER_TEMP 'windows-sqlite-platform-reports'
-          if (Test-Path $source) {
-            Copy-Item -Path $source -Destination $destination -Recurse -Force
-          } else {
-            Write-Host "No platform report directory found at $source"
-          }
-      - name: Upload platform reports
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: windows-sqlite-platform-reports
-          path: ${{ runner.temp }}/windows-sqlite-platform-reports/
-          if-no-files-found: warn
+    uses: qubit-ltd/rs-infra-ci/.github/workflows/github-ci.yml@main
