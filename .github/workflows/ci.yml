@@ -25,3 +25,10 @@ jobs:
       pages: write
       id-token: write
     uses: qubit-ltd/rs-infra-ci/.github/workflows/github-ci.yml@main
+    with:
+      verify-os: '["ubuntu-latest", "windows-latest"]'
+      verify-extra-script: |
+        if [[ "$RUNNER_OS" == "Windows" ]]; then
+          # Keep the test targets aligned with the windows-sqlite platform suite.
+          cargo test --locked --features sqlite --lib --test task_store_contract_tests --test store_tests
+        fi
