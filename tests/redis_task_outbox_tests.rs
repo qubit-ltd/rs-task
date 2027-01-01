@@ -778,18 +778,23 @@ async fn test_redis_outage_retains_committed_events_until_restart() -> TestResul
 async fn test_lost_xadd_reply_replays_the_same_event_identity() -> TestResult {
     let mut redis = RedisServer::start()?;
     let proxy = ControlledRedis::start(redis.url())?;
-    let gate = proxy.pause_after_reply("XADD");
     let namespace = "typed-outbox-lost-reply";
     let database = TemporaryDatabase::new();
     let projection_database = TemporaryDatabase::new();
     let store = Arc::new(SqliteTaskStore::open(database.path())?);
     let bus = producer(&proxy.url(), namespace).await?;
     let (first, _) = service(store.clone(), bus.clone(), Duration::from_millis(100)).await?;
+    let gate = proxy.pause_after_reply("XADD");
     let done = first
         .submit(typed_support::request(serde_json::json!({}), "reply-loss"))
         .await?;
-    tokio::time::timeout(DEADLINE, gate.wait_applied()).await?;
-    assert_eq!(terminal(&first, done.summary.id).await?, TaskState::Succeeded);
+    tokio::time::timeout(DEADLINE, gate.wait_applied())
+        .await
+        .map_err(|error| format!("proxy did not hold an applied XADD reply: {error}"))?;
+    let state = terminal(&first, done.summary.id)
+        .await
+        .map_err(|error| format!("task did not complete while the XADD reply was held: {error}"))?;
+    assert_eq!(state, TaskState::Succeeded);
     assert_eq!(
         wires(redis.url(), namespace)?.len(),
         1,
@@ -806,7 +811,8 @@ async fn test_lost_xadd_reply_replays_the_same_event_identity() -> TestResult {
             tokio::task::yield_now().await;
         }
     })
-    .await?;
+    .await
+    .map_err(|error| format!("publisher did not record the lost XADD reply as an error: {error}"))?;
     assert_eq!(store.list_event_outbox(128).await?.len(), 3);
     assert!(matches!(
         first.shutdown().await,

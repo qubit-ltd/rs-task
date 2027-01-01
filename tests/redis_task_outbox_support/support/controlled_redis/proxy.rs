@@ -164,6 +164,12 @@ impl Drop for ControlledRedis {
 /// Performs blocking socket IO and exits without a result on transport failure
 /// or a discarded reply. Panics if the replacement mutex is poisoned.
 fn forward(client: TcpStream, upstream: &str, gate: &ReplyGate, replacement: &Mutex<ReplyReplacement>) {
+    // Accepted sockets can inherit nonblocking mode from the listener. The
+    // blocking RESP reader must wait for the next command on persistent
+    // connections.
+    if client.set_nonblocking(false).is_err() {
+        return;
+    }
     let Ok(server) = TcpStream::connect(upstream) else {
         return;
     };
