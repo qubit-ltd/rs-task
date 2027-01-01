@@ -2,7 +2,7 @@
 
 [中文设计文档](task_execution_service_design.md)
 
-This design describes the current `qubit-task` 0.12 API. Open SQLite asynchronously with `SqliteTaskStore::open_async(path).await`; typed schema versions 4 through 7 migrate transactionally to version 8. Legacy UUID schemas are rejected without modification. The 0.12 API refactor does not change the schema or stored task contract.
+This design describes the current `qubit-task` 0.13 API. Open SQLite asynchronously with `SqliteTaskStore::open_async(path).await`; typed schema versions 4 through 7 migrate transactionally to version 8. Legacy UUID schemas are rejected without modification. The 0.13 API refactor does not change the schema or stored task contract.
 
 This document describes the current typed task API. The former byte-oriented request, exact `(task_type, handler_version)` routing, local-closure submission, and legacy service builder are historical implementation details and are not the public contract.
 

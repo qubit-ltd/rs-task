@@ -1,6 +1,6 @@
 [package]
 name = "qubit-task"
-version = "0.12.0"
+version = "0.13.0"
 edition = "2024"
 rust-version = "1.100.1"
 authors = ["Haixing Hu <starfish.hu@gmail.com>"]
@@ -69,23 +69,23 @@ path = "tests/api_store_012_tests.rs"
 futures = "^0.3"
 fs2 = { version = "^0.4", optional = true }
 parking_lot = "^0.12"
-rusqlite = { version = "^0.41", features = ["bundled", "hooks"], optional = true }
+rusqlite = { version = "^0.42", features = ["bundled", "hooks"], optional = true }
 serde = { version = "^1.0", features = ["derive"] }
 serde_json = "^1.0"
 tokio = { version = "^1.54", features = ["rt-multi-thread", "sync", "time"] }
 thiserror = "^2.0"
 uuid = { version = "^1.29", features = ["v4", "serde"] }
 
-qubit-atomic = { version = "^0.19", path = "../rs-atomic" }
-qubit-event-bus = { version = "^0.21", optional = true }
-qubit-codec = { version = "^0.17", features = ["registry"] }
-qubit-budget = { version = "^0.10", features = ["json"] }
-qubit-id = { version = "^0.7", features = ["serde"] }
-qubit-metadata = { version = "^0.8", path = "../rs-metadata", features = ["json"] }
-qubit-model-id = "^0.2"
-qubit-progress = "^0.9"
-qubit-spi = "^0.14"
-qubit-operation = { version = "^0.3.1", optional = true }
+qubit-atomic = { version = "^0.19" }
+qubit-event-bus = { version = "^0.23", optional = true }
+qubit-codec = { version = "^0.18", features = ["registry"] }
+qubit-budget = { version = "^0.12", features = ["json"] }
+qubit-id = { version = "^0.9", features = ["serde"] }
+qubit-metadata = { version = "^0.10", features = ["json"] }
+qubit-model-id = "^0.4"
+qubit-progress = "^0.10"
+qubit-spi = "^0.16"
+qubit-operation = { version = "^0.5", optional = true }
 
 [features]
 default = []
@@ -102,8 +102,8 @@ required-features = ["operation"]
 
 [dev-dependencies]
 proptest = "^1.11"
-qubit-event-bus = { version = "^0.21", features = ["discovery"] }
-qubit-event-bus-redis = "^0.7"
+qubit-event-bus = { version = "^0.23", features = ["discovery"] }
+qubit-event-bus-redis = "^0.9"
 redis = { package = "qubit-redis", version = "=2.0.0-rc.2", default-features = false, features = ["streams"] }
 tokio = { version = "^1.54", features = ["macros", "rt-multi-thread", "time", "test-util"] }
 

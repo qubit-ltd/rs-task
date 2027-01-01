@@ -7,10 +7,15 @@ import sys
 import tarfile
 import tempfile
 import shutil
+import tomllib
 import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
+with (ROOT / "Cargo.toml").open("rb") as manifest_file:
+    TASK_VERSION = tomllib.load(manifest_file)["package"]["version"]
+TASK_MAJOR, TASK_MINOR, *_ = TASK_VERSION.split(".")
+TASK_REQUIREMENT = f"^{TASK_MAJOR}.{TASK_MINOR}"
 HELPER_PATH = ROOT / ".infra/tools/packaged_consumer_manifest.py"
 SCRIPT_PATH = ROOT / ".infra/tools/verify-packaged-consumer.sh"
 SPEC = importlib.util.spec_from_file_location("packaged_consumer_manifest", HELPER_PATH)
@@ -30,19 +35,19 @@ class ManifestRewriteTests(unittest.TestCase):
         ]
         for dependency in cases:
             with self.subTest(dependency=dependency):
-                source = f'''[package]\nname = "consumer"\n\n[features]\ndefault = []\nsqlite = ["qubit-task/sqlite"]\n\n[dependencies]\nqubit-task = {{ {dependency}, version = "^0.12", default-features = false }}\nqubit-id = {{ version = "^0.7" }}\n'''
+                source = f'''[package]\nname = "consumer"\n\n[features]\ndefault = []\nsqlite = ["qubit-task/sqlite"]\n\n[dependencies]\nqubit-task = {{ {dependency}, version = "{TASK_REQUIREMENT}", default-features = false }}\nqubit-id = {{ version = "^0.7" }}\n'''
                 rewritten = helper.rewrite_dependency_path(source, package_dir)
                 parsed = helper.tomllib.loads(rewritten)
                 self.assertEqual(parsed["dependencies"]["qubit-task"]["path"], str(package_dir.resolve()))
                 original = helper.tomllib.loads(source)
                 self.assertEqual(parsed["features"], original["features"])
                 self.assertEqual(parsed["dependencies"]["qubit-id"], original["dependencies"]["qubit-id"])
-                self.assertEqual(parsed["dependencies"]["qubit-task"]["version"], "^0.12")
+                self.assertEqual(parsed["dependencies"]["qubit-task"]["version"], TASK_REQUIREMENT)
 
     def test_rejects_missing_ambiguous_or_unsupported_dependency(self):
         cases = [
             '[dependencies]\nqubit-id = "^0.7"\n',
-            '[dependencies]\nqubit-task = { version = "^0.12" }\n',
+            f'[dependencies]\nqubit-task = {{ version = "{TASK_REQUIREMENT}" }}\n',
             '[dependencies]\nqubit-task = { path = "a", path = "b" }\n',
             '[dependencies]\nqubit-task = {\npath = "a"\n}\n',
             '[dev-dependencies]\nqubit-task = { path = "a" }\n',
@@ -85,7 +90,7 @@ class ManifestRewriteTests(unittest.TestCase):
 
 
 class PackagedConsumerScriptTests(unittest.TestCase):
-    def run_with_fake_cargo(self, mode="ok", version="0.12.0"):
+    def run_with_fake_cargo(self, mode="ok", version=TASK_VERSION):
         temporary = tempfile.TemporaryDirectory(prefix="packaged-consumer-test-")
         base = Path(temporary.name)
         project = base / "project"
@@ -107,7 +112,8 @@ class PackagedConsumerScriptTests(unittest.TestCase):
         return temporary, result, log.read_text() if log.exists() else ""
 
     def test_current_and_alternate_versions_use_isolated_targets(self):
-        for version in ("0.12.0", "0.13.3"):
+        next_minor_version = f"{TASK_MAJOR}.{int(TASK_MINOR) + 1}.3"
+        for version in (TASK_VERSION, next_minor_version):
             with self.subTest(version=version):
                 temporary, result, log = self.run_with_fake_cargo(version=version)
                 try:
@@ -145,7 +151,7 @@ log = pathlib.Path(os.environ["FAKE_CARGO_LOG"])
 with log.open("a") as stream:
     stream.write("cwd=" + os.getcwd() + " args=" + " ".join(args) + "\n")
 mode = os.environ.get("FAKE_CARGO_MODE", "ok")
-version = os.environ.get("FAKE_PACKAGE_VERSION", "0.12.0")
+version = os.environ["FAKE_PACKAGE_VERSION"]
 if args[0] == "package" and "--list" in args:
     print("Cargo.toml")
 elif args[0] == "package":

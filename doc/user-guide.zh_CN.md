@@ -4,7 +4,7 @@
 
 `qubit-task` 接受带类型和版本的 payload，并将任务交给已注册的处理器执行。本指南以 typed API 为准；旧的字节数组 `TaskRequest`、按 `(task_type, handler_version)` 路由、旧查询示例和闭包式服务 API 已不再是公开契约。
 
-需要持久化任务历史时，使用 `SqliteTaskStore::open_async(path).await` 打开 SQLite 后端。它会通过事务将 typed schema v4 到 v7 迁移到 v8，并保留任务、活动 outbox 行和隔离归档记录；旧 UUID schema 会被拒绝且不会被改写。0.12 的 API 调整不改变数据库 schema 或已存任务的契约。
+需要持久化任务历史时，使用 `SqliteTaskStore::open_async(path).await` 打开 SQLite 后端。它会通过事务将 typed schema v4 到 v7 迁移到 v8，并保留任务、活动 outbox 行和隔离归档记录；旧 UUID schema 会被拒绝且不会被改写。0.13 的 API 调整不改变数据库 schema 或已存任务的契约。
 
 ## 从这里开始
 
@@ -14,7 +14,7 @@ Operation 托管任务见[接入说明](#由任务托管-operation)和 [`example
 
 可运行示例见 [`examples/task_service.rs`](../examples/task_service.rs) 和 [`examples/blocked_maintenance.rs`](../examples/blocked_maintenance.rs)。前者演示处理器注册与提交；后者演示带过滤条件的历史查询和运维处理。
 
-## 0.12 API 工作流
+## 0.13 API 工作流
 
 每种 payload 类型用一个 `TaskKind<T>` 描述当前的 kind、schema 版本和 codec。向 builder 注册 handler 时，`register_handler_fn` 可接收异步函数或闭包；需要状态时，实现 handler trait 并调用 `register_handler`。用 `HandlerOptions` 一起配置取消模式和来源信息。进程内服务可使用 `TaskExecutionServiceBuilder::in_memory(history_capacity, codecs)`；需要重启后恢复已接纳任务时，使用 `SqliteTaskStore::open_async(path).await` 并注入 ID generator。
 

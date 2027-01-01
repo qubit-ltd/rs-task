@@ -4,7 +4,7 @@
 
 `qubit-task` accepts typed, versioned payloads and runs them through registered handlers. This guide is now centered on the typed API; the former byte-oriented `TaskRequest`, `(task_type, handler_version)` routing, cursor-free query examples, and closure-oriented service API are no longer the public contract.
 
-For durable task history, open SQLite with `SqliteTaskStore::open_async(path).await`. Existing typed schema versions 4 through 7 migrate transactionally to v8 while preserving tasks, active outbox rows, and quarantine records; legacy UUID schemas are rejected without being rewritten. This 0.12 API change does not alter the database schema or stored task contract.
+For durable task history, open SQLite with `SqliteTaskStore::open_async(path).await`. Existing typed schema versions 4 through 7 migrate transactionally to v8 while preserving tasks, active outbox rows, and quarantine records; legacy UUID schemas are rejected without being rewritten. This 0.13 API change does not alter the database schema or stored task contract.
 
 ## Start here
 

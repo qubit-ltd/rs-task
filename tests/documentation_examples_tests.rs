@@ -63,10 +63,10 @@ fn test_typed_task_guides_link_and_describe_lifecycle_events() {
     );
 }
 
-/// Keeps the current bilingual API guides aligned with the public 0.12 entry
+/// Keeps the current bilingual API guides aligned with the public 0.13 entry
 /// points.
 #[test]
-fn test_current_api_guides_describe_the_public_012_contract() {
+fn test_current_api_guides_describe_the_public_contract() {
     let english = include_str!("../doc/typed-task-api.md");
     let chinese = include_str!("../doc/typed-task-api.zh_CN.md");
 
@@ -87,35 +87,28 @@ fn test_current_api_guides_describe_the_public_012_contract() {
 fn test_readme_quick_start_matches_and_compiles_as_a_consumer() {
     let english = include_str!("../README.md");
     let chinese = include_str!("../README.zh_CN.md");
-    let fixture_manifest = include_str!("fixtures/readme-quick-start/Cargo.toml");
     let fixture_source = include_str!("fixtures/readme-quick-start/src/main.rs");
     let english_dependencies = fenced_block(section(english, "Installation"), "toml");
     let chinese_dependencies = fenced_block(section(chinese, "安装"), "toml");
+    let mut version_parts = env!("CARGO_PKG_VERSION").split('.');
+    let major = version_parts.next().expect("Cargo package version has a major");
+    let minor = version_parts.next().expect("Cargo package version has a minor");
+    let version_requirement = format!("^{major}.{minor}");
+    let readme_dependency = format!("qubit-task = {{ version = \"{version_requirement}\" }}");
     assert_eq!(english_dependencies, chinese_dependencies);
+    assert!(
+        english_dependencies.contains(&readme_dependency),
+        "missing {readme_dependency}"
+    );
     for dependency in [
-        "qubit-task = { version = \"0.12\" }",
-        "qubit-codec = { version = \"0.17\", features = [\"registry\"] }",
-        "qubit-model-id = \"0.2\"",
+        "qubit-codec = { version = \"0.18\", features = [\"registry\"] }",
+        "qubit-model-id = \"0.4\"",
         "serde = { version = \"1.0\", features = [\"derive\"] }",
         "serde_json = \"1.0\"",
         "tokio = { version = \"1.54\", features = [\"macros\", \"rt-multi-thread\", \"time\"] }",
     ] {
         assert!(english_dependencies.contains(dependency), "missing {dependency}");
     }
-    assert!(fixture_manifest.contains("version = \"^0.12\""));
-    assert!(!fixture_manifest.contains("features = [\"sqlite\"]"));
-    for dependency in [
-        "qubit-codec = { version = \"^0.17\", features = [\"registry\"] }",
-        "qubit-model-id = { version = \"^0.2\" }",
-        "serde = { version = \"1.0\", features = [\"derive\"] }",
-        "serde_json = \"1.0\"",
-    ] {
-        assert!(fixture_manifest.contains(dependency), "fixture missing {dependency}");
-    }
-    assert!(
-        fixture_manifest
-            .contains("tokio = { version = \"1.54\", features = [\"macros\", \"rt-multi-thread\", \"time\"] }")
-    );
     let english_source = fenced_block(section(english, "Quick start"), "rust");
     let chinese_source = fenced_block(section(chinese, "快速开始"), "rust");
     assert_eq!(english_source, chinese_source);

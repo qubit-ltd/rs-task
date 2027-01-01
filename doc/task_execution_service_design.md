@@ -2,7 +2,7 @@
 
 [English design document](task_execution_service_design.en.md)
 
-本文描述当前 `qubit-task` 0.12 API。使用 `SqliteTaskStore::open_async(path).await` 异步打开 SQLite；typed schema v4 到 v7 会通过事务迁移到 v8，旧 UUID schema 会被拒绝且不作修改。0.12 API 重构不改变 schema 或已存任务契约。
+本文描述当前 `qubit-task` 0.13 API。使用 `SqliteTaskStore::open_async(path).await` 异步打开 SQLite；typed schema v4 到 v7 会通过事务迁移到 v8，旧 UUID schema 会被拒绝且不作修改。0.13 API 重构不改变 schema 或已存任务契约。
 
 本文描述当前的 typed task API。旧的字节数组 request、精确 `(task_type, handler_version)` 路由、本地闭包提交和旧服务 builder 属于历史实现细节，不再构成公开契约。
 

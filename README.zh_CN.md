@@ -26,9 +26,9 @@
 
 ```toml
 [dependencies]
-qubit-task = { version = "0.12" }
-qubit-codec = { version = "0.17", features = ["registry"] }
-qubit-model-id = "0.2"
+qubit-task = { version = "^0.13" }
+qubit-codec = { version = "0.18", features = ["registry"] }
+qubit-model-id = "0.4"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 tokio = { version = "1.54", features = ["macros", "rt-multi-thread", "time"] }

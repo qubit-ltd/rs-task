@@ -2,7 +2,7 @@
 
 [简体中文](typed-task-api.zh_CN.md) · [User guide](user-guide.md)
 
-The 0.12 typed API binds a payload model to a task kind, schema version, and codec before submission. A handler descriptor declares the model and schema versions it accepts; registration checks the payload's `HasModelId` against that descriptor. A codec can support multiple schemas, while compatibility belongs to the handler descriptor.
+The 0.13 typed API binds a payload model to a task kind, schema version, and codec before submission. A handler descriptor declares the model and schema versions it accepts; registration checks the payload's `HasModelId` against that descriptor. A codec can support multiple schemas, while compatibility belongs to the handler descriptor.
 
 `TaskKind<T>` derives its model identity from `T: HasModelId` and creates both the descriptor and typed requests. `TaskRequest<T>::encode` resolves a `ValueBytesCodecDescriptor` from `ValueBytesCodecRegistry` and creates an `EncodedPayload<T>`; storage receives its type-erased `StoredPayload`. The bytes registry uses `ValueEncoder<T>` and `ValueDecoder<[u8]>`. Task metadata uses `rs-metadata::Metadata` and is limited to 32 entries and 16 KiB serialized bytes by the task request, in addition to `rs-metadata`'s wire budgets.
 
@@ -141,7 +141,7 @@ Call `TaskStore::prune_terminal_before(finished_before_ms, max_rows)` from an ap
 
 For consumer version gaps, call `TaskExecutionService::get_state_checkpoint(id)`. It returns the current task state while the task is retained and the terminal checkpoint after SQLite pruning. `None`, a query error, or a checkpoint older than the notification must leave the delivery unacknowledged and on the Retry path. A checkpoint repairs a current-state projection; it does not replay omitted transitions or their side effects.
 
-## 0.12 service, queries, cancellation, and stores
+## 0.13 service, queries, cancellation, and stores
 
 `submit` returns `AcceptOutcome`, which carries the accepted `TaskSummary` and a `created` flag from the atomic store operation. An idempotency hit returns the existing summary with `created == false`. `submit_checked` performs the same acceptance only after validating the current handler, model ID, schema version, and codec. Those checks run before ID generation and acceptance, so a strict failure has no store or notification side effect. Ordinary `submit` intentionally accepts a request with an invalid route; the scheduler records it as `Blocked`. Encoding errors remain structured as `TaskServiceError::RequestEncoding(TaskRequestEncodeError)`.
 

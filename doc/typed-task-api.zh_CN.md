@@ -2,7 +2,7 @@
 
 [English](typed-task-api.md) · [用户指南](user-guide.zh_CN.md)
 
-0.12 带类型 API 会将 payload 模型、任务 kind、schema 版本和 codec 绑定后再提交。处理器描述符声明可接收的模型和 schema 版本；注册时会核对载荷的 `HasModelId` 与描述符。一个 codec 可以支持多个 schema 版本，具体兼容范围由处理器描述符决定。
+0.13 带类型 API 会将 payload 模型、任务 kind、schema 版本和 codec 绑定后再提交。处理器描述符声明可接收的模型和 schema 版本；注册时会核对载荷的 `HasModelId` 与描述符。一个 codec 可以支持多个 schema 版本，具体兼容范围由处理器描述符决定。
 
 `TaskKind<T>` 从 `T: HasModelId` 获取稳定模型身份，并同时构造处理器描述符和类型化请求。`TaskRequest<T>::encode` 从 `ValueBytesCodecRegistry` 查找 `ValueBytesCodecDescriptor` 并生成 `EncodedPayload<T>`；存储层接收类型擦除后的 `StoredPayload`。bytes 注册表使用 `ValueEncoder<T>` 和 `ValueDecoder<[u8]>`。任务 metadata 使用 `rs-metadata::Metadata`，任务请求限制最多 32 个条目、序列化后 16 KiB；同时遵守 `rs-metadata` 自身 wire 配额。
 
@@ -141,7 +141,7 @@ service 持久化终态诊断前，会将 `Failed.category` 限制为 128 个 UT
 
 消费者遇到版本缺口时调用 `TaskExecutionService::get_state_checkpoint(id)`。任务仍保留时返回当前状态；SQLite 清理后返回终态检查点。若结果为 `None`、查询出错或检查点版本低于通知版本，必须保持未确认并走 Retry。检查点用于刷新当前状态投影，不能重放遗漏的状态迁移及其副作用。
 
-## 0.12 服务、查询、取消与存储 API
+## 0.13 服务、查询、取消与存储 API
 
 `submit` 返回 `AcceptOutcome`，其中包含原子 store 操作返回的 `TaskSummary` 和 `created` 标志。命中幂等请求时，服务返回已有摘要且 `created == false`。`submit_checked` 会先检查当前 handler、model ID、schema 版本和 codec，再执行相同的接纳写入。检查发生在生成 ID 和接受任务之前，因此严格校验失败不会写 store 或发送通知。普通 `submit` 则有意允许提交当前无法路由的请求；调度器会将它记录为 `Blocked`。编码失败以 `TaskServiceError::RequestEncoding(TaskRequestEncodeError)` 保留结构化错误。
 

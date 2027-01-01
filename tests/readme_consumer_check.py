@@ -14,14 +14,30 @@ import tomllib
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 README_FILES = (PROJECT_ROOT / "README.md", PROJECT_ROOT / "README.zh_CN.md")
+with (PROJECT_ROOT / "Cargo.toml").open("rb") as manifest_file:
+    TASK_VERSION = tomllib.load(manifest_file)["package"]["version"]
+TASK_MAJOR, TASK_MINOR, *_ = TASK_VERSION.split(".")
 EXPECTED_DEPENDENCIES = {
-    "qubit-task": {"version": "0.12"},
-    "qubit-codec": {"version": "0.17", "features": ["registry"]},
-    "qubit-model-id": "0.2",
+    "qubit-task": {"version": f"^{TASK_MAJOR}.{TASK_MINOR}"},
+    "qubit-codec": {"version": "0.18", "features": ["registry"]},
+    "qubit-model-id": "0.4",
     "serde": {"version": "1.0", "features": ["derive"]},
     "serde_json": "1.0",
     "tokio": {"version": "1.54", "features": ["macros", "rt-multi-thread", "time"]},
 }
+
+
+def check_fixture_manifest(manifest: Path) -> None:
+    with manifest.open("rb") as stream:
+        dependencies = tomllib.load(stream).get("dependencies")
+    expected = {
+        **EXPECTED_DEPENDENCIES,
+        "qubit-task": {"path": "../../.."},
+        "qubit-codec": {"version": "^0.18", "features": ["registry"]},
+        "qubit-model-id": {"version": "^0.4"},
+    }
+    if dependencies != expected:
+        raise ValueError(f"{manifest}: fixture dependencies differ from expected {expected!r}: {dependencies!r}")
 
 
 def section(text: str, heading: str) -> str:
@@ -111,6 +127,8 @@ def main() -> int:
     args = parser.parse_args()
     headings = (("Installation", "Quick start"), ("安装", "快速开始"))
     try:
+        if args.mode == "local":
+            check_fixture_manifest(PROJECT_ROOT / "tests/fixtures/readme-quick-start/Cargo.toml")
         with tempfile.TemporaryDirectory(prefix="rs-task-readme-consumer-") as temporary:
             root = Path(temporary)
             for readme, (install_heading, quick_heading) in zip(README_FILES, headings, strict=True):
