@@ -7,7 +7,6 @@ authors = ["Haixing Hu <starfish.hu@gmail.com>"]
 license = "Apache-2.0"
 repository = "https://github.com/qubit-ltd/rs-task"
 description = "Resource-aware asynchronous task execution service"
-homepage = "https://github.com/qubit-ltd/rs-task"
 documentation = "https://docs.rs/qubit-task"
 readme = "README.md"
 keywords = ["task", "concurrent", "executor", "service"]
