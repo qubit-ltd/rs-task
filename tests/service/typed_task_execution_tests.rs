@@ -1664,7 +1664,9 @@ async fn wait_for_terminal(service: &task::TaskExecutionService, id: task::model
 }
 
 async fn long_diagnostics_do_not_fault_service(store: Arc<dyn TaskStore>) {
-    let mut builder = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(Atomic::<u64>::new(18001))));
+    let retry_delay = Duration::from_millis(500);
+    let mut builder = TaskExecutionServiceBuilder::new(store, registry(), Arc::new(Ids(Atomic::<u64>::new(18001))))
+        .retry_policy(task::service::RetryPolicy::new(retry_delay, retry_delay).unwrap());
     builder
         .register_handler_with_options::<Counter, _>(
             descriptor(CancellationMode::Cooperative),
