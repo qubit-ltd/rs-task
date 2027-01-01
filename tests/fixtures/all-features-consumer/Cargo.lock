@@ -480,16 +480,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7ab9aed582b6f12f08972ad88362e721fa8db6ee037a119b03f6838194090256"
 
 [[package]]
-name = "qubit-operation"
-version = "0.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a3be9fdf6da59cf97a62e15a2b98ff0cd6cbe31164d16522d84c795e7086dd40"
-dependencies = [
- "qubit-atomic",
- "qubit-budget",
-]
-
-[[package]]
 name = "qubit-progress"
 version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -551,7 +541,6 @@ dependencies = [
  "qubit-id",
  "qubit-metadata",
  "qubit-model-id",
- "qubit-operation",
  "qubit-progress",
  "qubit-spi",
  "rusqlite",

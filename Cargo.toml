@@ -85,14 +85,13 @@ qubit-metadata = { version = "^0.10", features = ["json"] }
 qubit-model-id = "^0.4"
 qubit-progress = "^0.10"
 qubit-spi = "^0.16"
-qubit-operation = { version = "^0.5", optional = true }
 
 [features]
 default = []
 inventory = ["qubit-spi/inventory"]
 sqlite = ["dep:rusqlite", "dep:fs2"]
 event-bus = ["dep:qubit-event-bus", "tokio/macros"]
-operation = ["dep:qubit-operation", "tokio/macros"]
+operation = ["tokio/macros"]
 
 [[example]]
 name = "operation_task"
@@ -104,6 +103,7 @@ required-features = ["operation"]
 proptest = "^1.11"
 qubit-event-bus = { version = "^0.23", features = ["discovery"] }
 qubit-event-bus-redis = "^0.9"
+qubit-operation = "^0.5"
 redis = { package = "qubit-redis", version = "=2.0.0-rc.2", default-features = false, features = ["streams"] }
 tokio = { version = "^1.54", features = ["macros", "rt-multi-thread", "time", "test-util"] }
 
