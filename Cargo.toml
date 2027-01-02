@@ -73,7 +73,6 @@ serde = { version = "^1.0", features = ["derive"] }
 serde_json = "^1.0"
 tokio = { version = "^1.54", features = ["rt-multi-thread", "sync", "time"] }
 thiserror = "^2.0"
-uuid = { version = "^1.29", features = ["v4", "serde"] }
 
 qubit-atomic = { version = "^0.19" }
 qubit-event-bus = { version = "^0.23", optional = true }
@@ -83,7 +82,7 @@ qubit-id = { version = "^0.9", features = ["serde"] }
 qubit-metadata = { version = "^0.10", features = ["json"] }
 qubit-model-id = "^0.4"
 qubit-progress = "^0.10"
-qubit-spi = "^0.16"
+qubit-spi = { version = "^0.16", optional = true }
 
 [features]
 default = []
@@ -103,8 +102,10 @@ proptest = "^1.11"
 qubit-event-bus = { version = "^0.23", features = ["discovery"] }
 qubit-event-bus-redis = "^0.9"
 qubit-operation = "^0.5"
+qubit-spi = "^0.16"
 redis = { package = "qubit-redis", version = "=2.0.0-rc.2", default-features = false, features = ["streams"] }
 tokio = { version = "^1.54", features = ["macros", "rt-multi-thread", "time", "test-util"] }
+uuid = { version = "^1.29", features = ["v4", "serde"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "^0.61", features = ["Win32_Storage_FileSystem"] }
